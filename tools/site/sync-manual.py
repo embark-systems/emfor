@@ -3,7 +3,7 @@
 embark.systems (content.en/emfor or content/emfor), the way the pages were
 made by hand: TOML front matter instead of the heading, no previous/next line,
 chapter links as Hugo paths, repository links as GitHub URLs at a tag (at main
-for a file that the tag does not have), and the
+for a file, or a heading, that the tag does not have), and the
 ASCII architecture sketch of the concepts chapter as an image (when the
 chapter still has that sketch: the manual of 0.7.0 keeps its own diagrams).
 Pages of an earlier sync that the manual no longer has are removed first.
@@ -28,9 +28,25 @@ guide_title = {"en": "0. Guide to the Manual", "zh": "0. 手冊導讀"}[lang]
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
 
-def in_tag(path):
-    """True when the tag has the file, or when it cannot be asked (no such tag
-    in this checkout), so that the link stays pinned to the tag."""
+def anchors(markdown):
+    """The anchors GitHub gives the headings of a Markdown file."""
+    seen, out, fenced = {}, set(), False
+    for line in markdown.split("\n"):
+        if line.startswith("```"):
+            fenced = not fenced
+        heading = None if fenced else re.match(r"#{1,6} +(.*)", line)
+        if heading:
+            slug = re.sub(r"[^\w\- ]", "", heading.group(1).strip().lower()).replace(" ", "-")
+            n = seen.get(slug, 0)
+            seen[slug] = n + 1
+            out.add(f"{slug}-{n}" if n else slug)
+    return out
+
+
+def in_tag(path, anchor):
+    """True when the tag has the file (and, for a Markdown file, the heading the
+    anchor names), or when it cannot be asked (no such tag in this checkout), so
+    that the link stays pinned to the tag."""
     try:
         subprocess.run(["git", "rev-parse", "-q", "--verify", f"{tag}^{{}}"],
                        cwd=root, check=True, capture_output=True)
@@ -38,15 +54,23 @@ def in_tag(path):
         return True
     r = subprocess.run(["git", "cat-file", "-e", f"{tag}:{path.rstrip('/')}"],
                        cwd=root, capture_output=True)
-    return r.returncode == 0
+    if r.returncode != 0:
+        return False
+    if not anchor or not path.endswith(".md"):
+        return True
+    text = subprocess.run(["git", "show", f"{tag}:{path}"], cwd=root,
+                          check=True, capture_output=True, encoding="utf-8").stdout
+    return anchor in anchors(text)
 
 
-def github(path):
-    """A link to the file at the tag; to main for a file the tag does not have
-    yet (a manual of main can name a file that is newer than the release)."""
+def github(target):
+    """A link to the file at the tag; to main for a file or a heading the tag
+    does not have yet (a manual of main can name one that is newer than the
+    release)."""
+    path, hash_sign, anchor = target.partition("#")
     kind = "tree" if path.endswith("/") else "blob"
-    ref = tag if in_tag(path) else "main"
-    return f"{repo}/{kind}/{ref}/{path}"
+    ref = tag if in_tag(path, anchor) else "main"
+    return f"{repo}/{kind}/{ref}/{path}{hash_sign}{anchor}"
 
 
 def rewrite_links(text):
