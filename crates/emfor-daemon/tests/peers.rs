@@ -5,7 +5,7 @@
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use assert_cmd::cargo::cargo_bin;
@@ -361,20 +361,46 @@ fn exec_config(
     )
 }
 
+/// `emfor status` for daemon `d`, one run.
+fn run_status(d: &Member, json: bool) -> Output {
+    let cfg = d.dir.path().join("emfor.toml");
+    let mut c = Command::new(cargo_bin("emfor"));
+    c.arg("status").arg("--config").arg(&cfg);
+    if json {
+        c.arg("--json");
+    }
+    c.output_locked().expect("emfor status runs")
+}
+
+/// Wait for `d`'s first commit: its log and metrics can be ahead of the
+/// store, and `status` prints nothing while the store is empty.
+fn wait_stored(d: &Member) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let out = run_status(d, true);
+        if serde_json::from_slice::<serde_json::Value>(&out.stdout).is_ok() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no status within 10s: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// `emfor status` for daemon `d`: (stdout of the text output, `--json`).
 fn status(d: &Member) -> (String, serde_json::Value) {
-    let cfg = d.dir.path().join("emfor.toml");
-    let run = |json: bool| {
-        let mut c = Command::new(cargo_bin("emfor"));
-        c.arg("status").arg("--config").arg(&cfg);
-        if json {
-            c.arg("--json");
-        }
-        let out = c.output_locked().expect("emfor status runs");
-        String::from_utf8(out.stdout).expect("status prints UTF-8")
-    };
-    let json = serde_json::from_str(&run(true)).expect("status --json prints JSON");
-    (run(false), json)
+    let text = |out: Vec<u8>| String::from_utf8(out).expect("status prints UTF-8");
+    let out = run_status(d, true);
+    let json = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "status --json prints JSON: {e}; stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (text(run_status(d, false).stdout), json)
 }
 
 /// Sum of a counter over all its series whose labels contain `label`.
@@ -662,6 +688,9 @@ fn service_left_out_on_one_member() {
                 .all(|d| counter(&d.scrape(), "emfor_peer_up", "") == 2)
         },
     );
+    for d in &daemons {
+        wait_stored(d);
+    }
     let [a, b, c] = [&daemons[0], &daemons[1], &daemons[2]];
     assert_eq!(
         status(c).1["peers"]["services_off"],
@@ -759,6 +788,7 @@ fn services_another_member_leaves_out() {
         )
     });
     d.wait_log(HEALTHY);
+    wait_stored(&d);
     let tags = vec![
         emfor_daemon::quorum::service_tag("api.svc.emfor"),
         emfor_daemon::quorum::service_tag("web.svc.emfor"),
@@ -834,6 +864,7 @@ fn services_off_follow_reloads() {
     };
     let d = spawn(|dir, m| cfg(dir, m, false));
     d.wait_log(HEALTHY);
+    wait_stored(&d);
     let off = |d: &Member| status(d).1["peers"]["services_off"].clone();
     assert_eq!(
         off(&d),

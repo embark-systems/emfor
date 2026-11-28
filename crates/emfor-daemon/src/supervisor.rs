@@ -432,6 +432,9 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// A `replace` on [`http_service`] output that raises `fall` to 25.
+    const SLOW_FALL: (&str, &str) = ("rise = 1\n", "rise = 1\nfall = 25\n");
+
     fn http_service(name: &str, addr: &str, path: &str, interval: &str) -> String {
         format!(
             "[services.\"{name}\"]\ncheck = \"http\"\nbackends = [\"{addr}\"]\ninterval = \"{interval}\"\ntimeout = \"{interval}\"\nrise = 1\njitter = \"0%\"\n[services.\"{name}\".check_options]\npath = \"{path}\"\n"
@@ -540,7 +543,11 @@ mod tests {
             r.tasks.values().next().unwrap().is_finished()
         };
         wait_for("task ended by the panic", || finished(&sup)).await;
-        assert_eq!(states(&h.store, "api.svc.emfor"), [HealthState::Healthy]);
+        // The first commit can still be on its way.
+        wait_for("healthy stored", || {
+            states(&h.store, "api.svc.emfor") == [HealthState::Healthy]
+        })
+        .await;
         assert_eq!(sup.restart_finished(), 1);
         let moves = |store: &Store| -> Vec<(HealthState, HealthState, Option<String>)> {
             store
@@ -659,6 +666,9 @@ mod tests {
                 .and_then(|s| s.record.backends[0].latency_us)
         };
         wait_for("latency of the first up", || latency().is_some()).await;
+        // The live view is ahead of the store.
+        let stored = || rec(&store, "api.svc.emfor").map(|r| r.backends[0].latency_us);
+        wait_for("latency stored", || stored().flatten().is_some()).await;
         let finished = |sup: &Supervisor| {
             let r = sup.services.values().next().unwrap();
             r.tasks.values().next().unwrap().is_finished()
@@ -666,6 +676,7 @@ mod tests {
         wait_for("task ended by the panic", || finished(&sup)).await;
         assert_eq!(sup.restart_finished(), 1);
         wait_for("latency cleared", || latency().is_none()).await;
+        wait_for("cleared latency stored", || stored() == Some(None)).await;
         let r = rec(&store, "api.svc.emfor").unwrap();
         assert_eq!(r.backends[0].state, HealthState::Unknown);
         assert_eq!(r.backends[0].latency_us, None);
@@ -798,14 +809,15 @@ mod tests {
             states(&h.store, "api.svc.emfor") == vec![HealthState::Healthy]
         })
         .await;
-        // `/healthz` answers 404: new checks are `down`, and fall = 3 keeps a
-        // reset backend `unknown`, while a kept (not reset) one would stay `healthy`.
-        sup.reload(&conf(&http_service(
-            "api.svc.emfor",
-            &addr,
-            "/healthz",
-            "200ms",
-        )));
+        // `/healthz` answers 404: new checks are `down`, while a kept (not
+        // reset) backend would stay `healthy`. An `unknown` backend is checked
+        // every 200ms, so a large `fall` keeps a reset one `unknown` for about
+        // 5s: long enough to be seen in the store however late the commit is.
+        // A new `fall` alone resets nothing.
+        sup.reload(&conf(
+            &http_service("api.svc.emfor", &addr, "/healthz", "200ms")
+                .replace(SLOW_FALL.0, SLOW_FALL.1),
+        ));
         wait_for("api reset to unknown", || {
             states(&h.store, "api.svc.emfor") == vec![HealthState::Unknown]
         })
@@ -884,12 +896,14 @@ mod tests {
         })
         .await;
         let (_closed, closed) = closed_port();
-        // At a 1s interval the added backend stays `unknown` (fall = 3) for
-        // seconds after the reload, however late it is observed.
-        let one = http_service("api.svc.emfor", &addr, "/", "1s").replace(
-            &format!("backends = [\"{addr}\"]"),
-            &format!("backends = [\"{addr}\", \"{closed}\"]"),
-        );
+        // An `unknown` backend is checked every 200ms: the large `fall` keeps
+        // the added one `unknown` for about 5s after the reload.
+        let one = http_service("api.svc.emfor", &addr, "/", "1s")
+            .replace(SLOW_FALL.0, SLOW_FALL.1)
+            .replace(
+                &format!("backends = [\"{addr}\"]"),
+                &format!("backends = [\"{addr}\", \"{closed}\"]"),
+            );
         sup.reload(&conf(&one));
         wait_for("old removed", || rec(&h.store, "old.svc.emfor").is_none()).await;
         assert_eq!(

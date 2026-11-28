@@ -295,7 +295,11 @@ fn command_change_restarts_plugin_and_resets_backends() {
         ),
         "config reloaded",
     );
-    assert_eq!(r.backend(SVC).unwrap().state, HealthState::Unknown);
+    // "config reloaded" is logged before the writer's commit reaches the store.
+    wait_within("backend reset", WAIT, || {
+        r.backend(SVC)
+            .is_some_and(|b| b.state == HealthState::Unknown)
+    });
     let pids = d.started_pids("fake");
     assert_eq!(pids.len(), 2, "{}", d.log());
     assert_ne!(pids[1], old);
@@ -330,7 +334,11 @@ fn env_pass_change_restarts_plugin_and_resets_backends() {
         ),
         "config reloaded",
     );
-    assert_eq!(r.backend(SVC).unwrap().state, HealthState::Unknown);
+    // "config reloaded" is logged before the writer's commit reaches the store.
+    wait_within("backend reset", WAIT, || {
+        r.backend(SVC)
+            .is_some_and(|b| b.state == HealthState::Unknown)
+    });
     let pids = d.started_pids("fake");
     assert_eq!(pids.len(), 2, "{}", d.log());
     wait_within("old plugin stopped", WAIT, || !alive(old));
@@ -645,8 +653,21 @@ fn oversized_stdout_line_restarts_the_plugin() {
     });
     wait_within("plugin restarted", WAIT, || d.started_pids("p").len() >= 2);
     let r = Reader::open(&d.store());
-    let b = r.backend("s.svc.emfor").unwrap();
-    assert_eq!(b.reason.as_deref(), Some("plugin exited"), "{}", d.log());
+    // The store can be behind the log and the new process.
+    let deadline = Instant::now() + WAIT;
+    let b = loop {
+        let b = r.backend("s.svc.emfor").unwrap();
+        if b.reason.as_deref() == Some("plugin exited") {
+            break b;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "reason {:?}; log:\n{}",
+            b.reason,
+            d.log()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert_eq!(b.state, HealthState::Unknown);
     let (code, log) = d.stop();
     assert_eq!(code, 0, "{log}");

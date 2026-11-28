@@ -348,6 +348,14 @@ fn series_for_ten_backends() {
                 .matches("emfor_backend_last_check_timestamp_seconds{")
                 .count()
                 == 10
+            // The checks can be done before the first commit is.
+            && [
+                "last_commit_timestamp_seconds",
+                "used_bytes",
+                "map_size_bytes",
+            ]
+            .iter()
+            .all(|m| body.contains(&format!("\nemfor_store_{m} ")))
     });
     let (_, body) = body.split_once("\r\n\r\n").unwrap();
     let series = body.lines().filter(|l| !l.starts_with('#')).count();
