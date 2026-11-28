@@ -451,7 +451,15 @@ With the FreeBSD port the files are in `/var/db/emfor`, and a user joins the
 group with `pw groupmod emfor -m <user>`. Tried on a FreeBSD 15.1 VM whose
 store files were in `wheel` while the daemon ran as `emfor`: a user in the
 group `emfor` got `Permission denied` before the `chgrp` and an address after
-it. The `chgrp` was not tried on Linux, nor across a restart of the daemon.
+it. A restart of the daemon was not tried there.
+
+Tried with the deb package under systemd in a Debian 13 container, with the two
+files in the group `root`: a user in the group `emfor` got `Permission denied`,
+also after a start of the daemon, and an address right after the `chgrp`,
+without a restart. The group stayed through `systemctl restart`, `systemctl
+reload` and a `kill -9` with the automatic restart that follows. When the
+directory was in the group `root` too, systemd moved the directory and the
+files to the group `emfor` at the next start.
 
 Tested in a container: a user outside the group gets
 `UNAVAILABLE: cannot open store /var/lib/emfor/state.mdb: Permission denied`;

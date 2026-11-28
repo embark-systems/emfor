@@ -307,7 +307,9 @@ daemon 只改權限，**不改群組**。舊安裝留下的檔案可能屬於別
 # chgrp emfor /var/lib/emfor/state.mdb /var/lib/emfor/state.mdb-lock
 ```
 
-用 FreeBSD port 安裝時，檔案在 `/var/db/emfor`，把使用者加進群組的指令是 `pw groupmod emfor -m <user>`。在一台 FreeBSD 15.1 虛擬機上試過：store 檔案屬於 `wheel`，daemon 用 `emfor` 執行；`emfor` 群組裡的使用者在 `chgrp` 之前得到 `Permission denied`，之後查得到位址。`chgrp` 沒有在 Linux 上試過，也沒有試 daemon 重啟之後的情況。
+用 FreeBSD port 安裝時，檔案在 `/var/db/emfor`，把使用者加進群組的指令是 `pw groupmod emfor -m <user>`。在一台 FreeBSD 15.1 虛擬機上試過：store 檔案屬於 `wheel`，daemon 用 `emfor` 執行；`emfor` 群組裡的使用者在 `chgrp` 之前得到 `Permission denied`，之後查得到位址。那台虛擬機上沒有試 daemon 重啟之後的情況。
+
+另外在 Debian 13 容器裡用 deb 套件和 systemd 試過，兩個檔案屬於 `root` 群組：`emfor` 群組裡的使用者得到 `Permission denied`，daemon 啟動之後仍然一樣；執行 `chgrp` 之後不必重啟，就查得到位址。經過 `systemctl restart`、`systemctl reload`，以及 `kill -9` 之後的自動重啟，群組都沒有變。如果目錄也屬於 `root` 群組，下次啟動時 systemd 會把目錄和檔案改成 `emfor` 群組。
 
 在容器裡測過：不在群組裡的使用者會看到
 `UNAVAILABLE: cannot open store /var/lib/emfor/state.mdb: Permission denied`；
