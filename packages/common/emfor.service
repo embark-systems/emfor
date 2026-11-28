@@ -25,7 +25,9 @@ Group=emfor
 ExecStartPre=/usr/bin/emfor check-config --config /etc/emfor/emfor.toml
 ExecStart=/usr/bin/emfor server --config /etc/emfor/emfor.toml
 ExecReload=/usr/bin/emfor check-config --config /etc/emfor/emfor.toml
-ExecReload=/bin/kill -HUP $MAINPID
+# The shell's own kill: a Debian system without procps has no /bin/kill.
+# $$ hands the shell a plain $, so the shell reads MAINPID.
+ExecReload=/bin/sh -c 'kill -HUP "$$MAINPID"'
 
 # Exit status 1 (a listen address in use, the store held by another emfor)
 # and 2 (invalid config) do not go away by trying again.

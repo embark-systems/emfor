@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`systemctl reload` no longer needs `/bin/kill`.** On a Debian system
+  without the `procps` package the reload of the deb's unit failed
+  (`status=203/EXEC`) and the daemon kept its old config. The units of the deb,
+  the rpm and examples/systemd/emfor.service now send `SIGHUP` with the shell's
+  `kill`. A copy of the example unit that you installed does not change by
+  itself.
+
 ## 0.8.0 — 2026-11-25
 
 **Breaking.** Interfaces that docs/compatibility.md lists as stable and that
