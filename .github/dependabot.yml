@@ -43,6 +43,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+    groups:
+      # init and analyze of codeql-action move together, in one pull request.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
 
   # The base image of the package build, pinned by digest. The versions of
   # cargo-deb and cargo-generate-rpm in the same file are not tracked.
