@@ -147,7 +147,7 @@ unit 做了哪些事：
 
 ## FreeBSD
 
-`emfor` 已經在 FreeBSD ports tree 裡，是 `net-mgmt/emfor`（本文撰寫時是 0.7.1）。安裝套件，或自己建置 port：
+`emfor` 已經在 FreeBSD ports tree 裡，是 `net-mgmt/emfor`（本文撰寫時是 0.8.0）。安裝套件，或自己建置 port：
 
 ```sh
 # pkg install emfor
@@ -177,7 +177,7 @@ unit 做了哪些事：
 
 ## Nix
 
-repository 裡有一個 [flake](../../flake.nix)，含兩個套件和一個 NixOS module。0.7.1 沒有這個 flake，下一個發行版才會帶；在那之前請用 `main` 分支。emfor 不在 nixpkgs 裡。
+repository 裡有一個 [flake](../../flake.nix)，含兩個套件和一個 NixOS module。這個 flake 從 0.8.0 開始提供（0.7.1 沒有）。emfor 不在 nixpkgs 裡。
 
 ```sh
 $ nix build github:embark-systems/emfor#emfor

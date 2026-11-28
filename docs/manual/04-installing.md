@@ -204,7 +204,7 @@ Things to know:
 
 ## FreeBSD
 
-`emfor` is in the FreeBSD ports tree as `net-mgmt/emfor` (version 0.7.1 at
+`emfor` is in the FreeBSD ports tree as `net-mgmt/emfor` (version 0.8.0 at
 the time of writing). Install the package, or build the port:
 
 ```sh
@@ -245,8 +245,8 @@ not run it on 13.x or 14.x, or on amd64 beyond the project's CI.
 ## Nix
 
 The repository has a [flake](../../flake.nix) with two packages and a NixOS
-module. The flake is not in version 0.7.1; it comes with the next release.
-Until then, use the `main` branch. emfor is not in nixpkgs.
+module. The flake is in 0.8.0 and later (0.7.1 does not have it). emfor is not
+in nixpkgs.
 
 ```sh
 $ nix build github:embark-systems/emfor#emfor

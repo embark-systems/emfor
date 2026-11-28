@@ -5,7 +5,8 @@ CATEGORIES=	net-mgmt
 
 MAINTAINER=	vanilla@FreeBSD.org
 COMMENT=	Health-check daemon that publishes healthy backends in a local store
-WWW=		https://github.com/embark-systems/emfor
+WWW=		https://embark.systems/emfor \
+		https://github.com/embark-systems/emfor
 
 LICENSE=	BSD2CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE
