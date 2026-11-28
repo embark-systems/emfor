@@ -330,3 +330,8 @@ looks like real traffic.
 
 Limits: `interval` from `100ms` to `24h`; `timeout` at least `10ms` and at most
 `interval`; `rise` and `fall` at least 1; `jitter` from `0%` to `50%`.
+
+A shorter `interval` uses more CPU on the emfor host, and an `https` check
+uses more than a `tcp` or plain `http` one.
+[docs/performance.md](../performance.md#cpu-cost-of-health-checks) has
+measured figures and a way to estimate your own.

@@ -106,7 +106,7 @@ The C library, and every client built on it, must come from the same emfor relea
 | Installing, `emfor status`, systemd, metrics and alerting | [docs/deploy/daemon.md](docs/deploy/daemon.md) |
 | Forwarding the DNS zone from dnsmasq, unbound, systemd-resolved or macOS | [docs/deploy/dns-resolver.md](docs/deploy/dns-resolver.md) |
 | redis, MySQL/MariaDB, PostgreSQL, LDAP, DNS, RADIUS, SIP, Diameter, SMTP, AMQP, MongoDB, gRPC, QUIC and HTTP/3 checks with `emfor-check` | [docs/deploy/plugins.md](docs/deploy/plugins.md) |
-| Lookup latency and throughput, measured | [docs/performance.md](docs/performance.md) |
+| Lookup latency and throughput, and the CPU cost of health checks, measured | [docs/performance.md](docs/performance.md) |
 | Writing a checker plugin | [docs/plugins/protocol-v1.md](docs/plugins/protocol-v1.md) |
 | Every config option | [examples/emfor.toml](examples/emfor.toml) |
 | systemd unit, FreeBSD rc.d script and port copy, Prometheus alerting rules | [examples/](examples/) |

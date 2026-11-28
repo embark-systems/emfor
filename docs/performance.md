@@ -1,13 +1,16 @@
-# Lookup performance
+# Performance
 
 A lookup reads the local state store: one LMDB read transaction, one JSON
 record parsed, one backend picked. It sends nothing over the network. This
-page gives measured figures and the limits behind them.
+page gives measured figures for lookups and the limits behind them, and at
+the end [the CPU the daemon spends on health
+checks](#cpu-cost-of-health-checks).
 
 ## Measured figures
 
 Measured on 2026-11-13 with `clients/rust/examples/bench.rs` (see
-[Measuring it yourself](#measuring-it-yourself)) against a running daemon:
+[Measuring lookups yourself](#measuring-lookups-yourself)) against a running
+daemon:
 the quick-start config of the [README](../README.md) with two healthy HTTP
 backends, release build, Apple M4 Max (14 cores). Linux is Debian 13
 (aarch64) in a container on the same machine. Figures vary by a few percent
@@ -72,7 +75,7 @@ needs no pinning either: DNS answers come from memory, and checks wait for
 the network. To keep emfor off some cores, use `CPUAffinity=` in a systemd
 drop-in ([chapter 12](manual/12-operating.md#keeping-emfor-on-some-cpu-cores)).
 
-## Measuring it yourself
+## Measuring lookups yourself
 
 With the daemon running, from the repository:
 
@@ -86,3 +89,88 @@ EMFOR_STORE=/var/lib/emfor/state.mdb \
 the threads of the throughput run (default 8), and `--dns ADDR` adds the DNS
 comparison. The service must have a healthy backend, or the run stops at
 the first error.
+
+## CPU cost of health checks
+
+The CPU the daemon uses grows with the number of checks a second and with
+the work in each check. To estimate it:
+
+- checks a second ≈ backends ÷ `interval` in seconds, counting the backends
+  of every service (in a peer group this is an upper bound, because a member
+  [checks the backends it is not assigned to less
+  often](manual/11-peer-groups.md#how-the-votes-work); the CPU of the peer
+  traffic was not measured)
+- CPU, in % of one core ≈ 0.05 + checks a second × CPU per check in ms ÷ 10
+
+| Check | CPU per check |
+| --- | --- |
+| `tcp` | about 0.2 ms |
+| `http` | about 0.5 ms |
+| `http` with `scheme = "https"` | about 1.6 to 1.9 ms |
+
+Every `http` check opens a new connection, and with `https` makes a new TLS
+handshake.
+
+At 10 checks a second (20 backends at `interval = "2s"`) this comes to about
+0.25 % of one core with `tcp`, 0.55 % with `http` and 1.7 to 2 % with
+`https`. These are estimates: the figures behind them come from one backend,
+and a daemon with many backends was not measured. The 0.05 % is a daemon that
+runs next to no checks; among other things it writes its heartbeat to the
+store every second. `exec` checks and check programs were not measured.
+
+### What was measured
+
+Measured on 2026-11-28: emfor 0.8.0, release build, FreeBSD 15.1-RELEASE-p6
+(arm64) in a UTM virtual machine with 8 vCPUs on an Apple M4 Max.
+
+- One backend, `interval = "200ms"` (about 5 checks a second),
+  `timeout = "150ms"`, `rise = 1`, no peer group. The backend stayed healthy.
+- The server was Python 3.12 `ThreadingHTTPServer` on the same machine.
+  `https` used TLS 1.3 and a `ca_file` holding a private test CA.
+- Counted: user and system CPU time of the emfor process only (`procstat -r`),
+  over 150 seconds after 10 seconds of warm-up.
+- Two rounds, with all seven daemons of a round running at the same time.
+
+| Check | CPU in ms per second, two rounds | Per check, less the first row |
+| --- | --- | --- |
+| No checks (`interval = "1h"`) | 0.44, 0.50 | |
+| `tcp` | 1.40, 1.48 | 0.19 ms |
+| `http` | 2.94, 2.91 | 0.49 ms |
+| `https`, ECDSA P-256, session tickets | 8.30, 9.05 | 1.6 ms |
+| `https`, RSA 2048, session tickets | 9.07, 8.35 | 1.6 ms |
+| `https`, ECDSA P-256, no tickets | 10.22, 10.05 | 1.9 ms |
+| `https`, RSA 2048, no tickets | 8.95, 8.64 | 1.7 ms |
+
+1 ms of CPU a second is 0.1 % of one core. With session tickets, a check
+resumes the TLS session of an earlier one (confirmed for the ECDSA server:
+455 of 456 connections). Full and resumed handshakes cost about the same, so
+checking the certificate is not the main cost of `https`; where the rest goes
+was not measured. Neither were the system's CA certificates in place of a
+`ca_file`, or Linux.
+
+### Longer intervals
+
+A separate run on the same machine used one `tcp` backend that refused the
+connection, for 180 seconds at each setting:
+
+| `interval` | CPU in ms per second |
+| --- | --- |
+| `200ms` | 2.2 to 2.9 |
+| `2s` | 0.61 |
+| `7s` | 0.45 |
+| `1h` | 0.40 |
+
+A longer `interval` brings the daemon close to what it uses with no checks,
+and it takes longer to notice a failure
+([chapter 6](manual/06-health-checks.md#choosing-interval-timeout-rise-and-fall)).
+Do not compare these figures with the table above: they come from another run,
+with a backend that was down.
+
+### Measuring the daemon's CPU
+
+Take the CPU time of the process at two moments a few minutes apart: on
+FreeBSD from `procstat -r <pid>`, on Linux from the `utime` and `stime` fields
+(14 and 15) of `/proc/<pid>/stat`, which count clock ticks: divide by
+`getconf CLK_TCK` (usually 100) to get seconds. The `WCPU` column of FreeBSD's
+`top` is a decaying sample and moves around. Measure a release build: a debug
+build uses much more CPU.

@@ -237,3 +237,5 @@ emfor 會替每個 backend 量每次 `up` 檢查花了多久，並保存一個�
 | 狀態反覆變化的 backend（[第 16 章](16-troubleshooting.md#backend-反覆變化flapping)） | 調高 `rise` 與 `fall`；拿 `timeout` 和平常的回應時間比一比 |
 
 限制：`interval` 從 `100ms` 到 `24h`；`timeout` 至少 `10ms`，最多到 `interval`；`rise` 與 `fall` 至少 1；`jitter` 從 `0%` 到 `50%`。
+
+`interval` 越短，跑 emfor 的主機花的 CPU 越多；`https` 檢查又比 `tcp` 或一般的 `http` 檢查花得多。實測數字和估算方法見 [docs/performance.md](../performance.md#cpu-cost-of-health-checks)（英文）。
