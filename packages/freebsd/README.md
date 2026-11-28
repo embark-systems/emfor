@@ -46,7 +46,9 @@ or `poudriere testport -o net-mgmt/emfor`.
 `DISTVERSION` and `Makefile.crates` change with each release
 ([RELEASING.md](../../RELEASING.md)); `clients/rust/tests/versions.rs`
 fails until both match the workspace. `Makefile.crates` comes from the
-repository's `Cargo.lock`:
+repository's `Cargo.lock`. [tools/dependabot-apply.sh](../../tools/dependabot-apply.sh)
+writes it; with a pull request number it first applies that Dependabot update.
+By hand:
 
 ```sh
 awk '/^name = /{n=$3} /^version = /{v=$3}
