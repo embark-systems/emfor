@@ -448,10 +448,24 @@ are not in the group `emfor`, change that:
 ```
 
 With the FreeBSD port the files are in `/var/db/emfor`, and a user joins the
-group with `pw groupmod emfor -m <user>`. Tried on a FreeBSD 15.1 VM whose
-store files were in `wheel` while the daemon ran as `emfor`: a user in the
-group `emfor` got `Permission denied` before the `chgrp` and an address after
-it. A restart of the daemon was not tried there.
+group with `pw groupmod emfor -m <user>`. On FreeBSD a new file takes the group
+of its directory, and the port's rc script does not change that group. So look
+at `ls -ld /var/db/emfor` too, and when the directory is not in the group
+`emfor`, run `chgrp emfor /var/db/emfor` as well. Otherwise a store that the
+daemon creates anew is in the other group again.
+
+Tried on a FreeBSD 15.1 VM whose store files were in `wheel` while the daemon
+ran as `emfor`: a user in the group `emfor` got `Permission denied` before the
+`chgrp` and an address after it. Restarts were tried later with emfor 0.8.0 on
+FreeBSD 15.1-RELEASE-p6, in a second instance beside the installed one: the
+port's rc script under another name, with its own store directory and DNS port,
+and `nobody` with the group `emfor` added in place of an application user. The
+lookup got an address after the `chgrp` without a restart, and the group stayed
+through the rc script's restart and reload, a `kill -9` with the restart by
+`daemon(8)` that follows, and a stop and start. A start did not change the group
+of files that were in `wheel`. With the directory in `wheel`, the two files were
+removed and the daemon started: the new ones were in `wheel`. After `chgrp
+emfor` on the directory, the same steps gave files in `emfor`.
 
 Tried with the deb package under systemd in a Debian 13 container, with the two
 files in the group `root`: a user in the group `emfor` got `Permission denied`,

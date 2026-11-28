@@ -307,7 +307,9 @@ daemon 只改權限，**不改群組**。舊安裝留下的檔案可能屬於別
 # chgrp emfor /var/lib/emfor/state.mdb /var/lib/emfor/state.mdb-lock
 ```
 
-用 FreeBSD port 安裝時，檔案在 `/var/db/emfor`，把使用者加進群組的指令是 `pw groupmod emfor -m <user>`。在一台 FreeBSD 15.1 虛擬機上試過：store 檔案屬於 `wheel`，daemon 用 `emfor` 執行；`emfor` 群組裡的使用者在 `chgrp` 之前得到 `Permission denied`，之後查得到位址。那台虛擬機上沒有試 daemon 重啟之後的情況。
+用 FreeBSD port 安裝時，檔案在 `/var/db/emfor`，把使用者加進群組的指令是 `pw groupmod emfor -m <user>`。在 FreeBSD 上，新檔案會沿用所在目錄的群組，而 port 的 rc script 不會改目錄的群組。所以也用 `ls -ld /var/db/emfor` 看一下目錄；如果不是 `emfor` 群組，再執行 `chgrp emfor /var/db/emfor`。否則 daemon 重新建立 store 時，檔案又會回到原來的群組。
+
+在一台 FreeBSD 15.1 虛擬機上試過：store 檔案屬於 `wheel`，daemon 用 `emfor` 執行；`emfor` 群組裡的使用者在 `chgrp` 之前得到 `Permission denied`，之後查得到位址。重啟的情況是後來在 FreeBSD 15.1-RELEASE-p6 上用 emfor 0.8.0 試的，做法是在原本安裝的版本之外另外跑一個：用 port 的 rc script 但換個名字，store 目錄和 DNS 連接埠也分開，應用程式的使用者則用加了 `emfor` 群組的 `nobody` 代替。`chgrp` 之後不必重啟就查得到位址；經過 rc script 的 restart 和 reload、`kill -9` 之後由 `daemon(8)` 自動重啟，以及停止再啟動，群組都沒有變。檔案屬於 `wheel` 時，啟動 daemon 不會改它們的群組。目錄屬於 `wheel` 時，刪掉這兩個檔案再啟動，新建立的檔案屬於 `wheel`；把目錄改成 `emfor` 群組後照做一次，新檔案就屬於 `emfor`。
 
 另外在 Debian 13 容器裡用 deb 套件和 systemd 試過，兩個檔案屬於 `root` 群組：`emfor` 群組裡的使用者得到 `Permission denied`，daemon 啟動之後仍然一樣；執行 `chgrp` 之後不必重啟，就查得到位址。經過 `systemctl restart`、`systemctl reload`，以及 `kill -9` 之後的自動重啟，群組都沒有變。如果目錄也屬於 `root` 群組，下次啟動時 systemd 會把目錄和檔案改成 `emfor` 群組。
 
