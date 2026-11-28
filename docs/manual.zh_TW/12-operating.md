@@ -301,6 +301,14 @@ emfor` 在 unit 裡加上 `RequiresMountsFor=/var/lib/emfor`。不要用 `Runtim
 | 每個使用者都能讀 | `file_mode = "0644"`。lock 檔還是要讓每個讀取者都能寫。 |
 | 每個使用者都能讀，不靠群組 | `lock_file_mode = "0666"`。這樣一來，任何本機使用者都能透過 lock 檔干擾其他讀取者；`emfor check-config` 會對此發出警告。 |
 
+daemon 只改權限，**不改群組**。舊安裝留下的檔案可能屬於別的群組，這時只把使用者加進 `emfor` 沒有用。先用 `ls -l /var/lib/emfor/` 看一下；如果 `state.mdb` 和 `state.mdb-lock` 不是 `emfor` 群組，就改過來：
+
+```sh
+# chgrp emfor /var/lib/emfor/state.mdb /var/lib/emfor/state.mdb-lock
+```
+
+用 FreeBSD port 安裝時，檔案在 `/var/db/emfor`，把使用者加進群組的指令是 `pw groupmod emfor -m <user>`。在一台 FreeBSD 15.1 虛擬機上試過：store 檔案屬於 `wheel`，daemon 用 `emfor` 執行；`emfor` 群組裡的使用者在 `chgrp` 之前得到 `Permission denied`，之後查得到位址。`chgrp` 沒有在 Linux 上試過，也沒有試 daemon 重啟之後的情況。
+
 在容器裡測過：不在群組裡的使用者會看到
 `UNAVAILABLE: cannot open store /var/lib/emfor/state.mdb: Permission denied`；
 加入群組之後，查詢就正常了。

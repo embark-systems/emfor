@@ -62,7 +62,7 @@ store 格式（版本 2）和 plugin 協定（1）都沒有變：0.6 的 client 
 | # | 0.7.0 的變更 | 什麼會壞 | 該怎麼做 |
 | --- | --- | --- | --- |
 | 1 | `exec` 檢查與 plugin 只拿得到 `PATH`、`LANG`、`TZ`、`LC_*`（exec 另有 `EMFOR_*`）。 | 會讀 `HOME`、`http_proxy`、`LD_LIBRARY_PATH` 或其他變數的檢查程式，執行時就拿不到這些變數。`check-config` 不會警告。 | 把名稱加進 `check_options`（exec）或 `[plugins."<name>"]` 的 `env_pass`。沒有設 `ca_file` 的 `emfor-check` TLS 檢查，可能需要 `SSL_CERT_FILE` 或 `SSL_CERT_DIR`。 |
-| 2 | store 檔案的預設權限改成 0640 和 0660（原本是 0644 和 0666）；daemon 每次啟動都會套用這些權限。 | 執行身分不在 daemon 群組裡的應用程式，會得到 `UNAVAILABLE: ... Permission denied`。 | 執行 `usermod -aG emfor <user>` 再重新啟動應用程式，或在 `[store]` 設 `file_mode = "0644"` 和 `lock_file_mode = "0666"`。 |
+| 2 | store 檔案的預設權限改成 0640 和 0660（原本是 0644 和 0666）；daemon 每次啟動都會套用這些權限。 | 執行身分不在 daemon 群組裡的應用程式，會得到 `UNAVAILABLE: ... Permission denied`。 | 先用 `ls -l` 看 store 檔案屬於哪個群組：daemon 不會改群組（[第 12 章](12-operating.md#誰能讀取-store)）。接著執行 `usermod -aG emfor <user>` 再重新啟動應用程式，或在 `[store]` 設 `file_mode = "0644"` 和 `lock_file_mode = "0666"`。 |
 | 3 | 主設定檔也和 `conf.d` 裡的檔案一樣要經過檢查。 | 主設定檔如果 group 或其他人可寫，或擁有者是別的使用者，daemon 會起不來。 | `chmod g-w,o-w /etc/emfor/emfor.toml`、`chown root /etc/emfor/emfor.toml`。套件裝的檔案是 0644、擁有者 root。 |
 | 4 | `encrypt` 是 `true` 時，`accept_plaintext` 預設為 `false`。 | 0.6 成員如果用 `encrypt = false` 執行，它送的明文訊息會被 0.7 成員丟掉。 | 整個群組都開啟加密；或在全部升級完之前，先在 0.7 成員上設 `accept_plaintext = true`。 |
 | 5 | peer 密鑰檔的擁有者必須是 root 或 daemon 的使用者。 | `peers.secret_file` 會出現設定錯誤。 | `chown root /etc/emfor/peers.key`。 |
@@ -84,6 +84,7 @@ store 格式（版本 2）和 plugin 協定（1）都沒有變：0.6 的 client 
 ```sh
 # emfor check-config                         # 用 0.7 的 binary
 # id www-data                                # 應用程式的使用者在 emfor 群組裡嗎？
+# ls -l /var/lib/emfor/                      # state.mdb 和 state.mdb-lock 是 emfor 群組嗎？
 # stat -c '%U %a %n' /etc/emfor/emfor.toml /etc/emfor/peers.key
 # grep -rn 'check = "exec"' /etc/emfor/      # 有沒有需要 env_pass 的檢查程式？
 ```

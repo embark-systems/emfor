@@ -104,7 +104,7 @@ Work through this list **before** you restart the daemon:
 | # | Change in 0.7.0 | What breaks | What to do |
 | --- | --- | --- | --- |
 | 1 | `exec` checks and plugins get only `PATH`, `LANG`, `TZ`, `LC_*` (and `EMFOR_*` for exec). | A check program that reads `HOME`, `http_proxy`, `LD_LIBRARY_PATH` or another variable runs without it. `check-config` does not warn. | Add the names to `env_pass` in `check_options` (exec) or in `[plugins."<name>"]`. `emfor-check` TLS checks without `ca_file` may need `SSL_CERT_FILE` or `SSL_CERT_DIR`. |
-| 2 | Store files default to 0640 and 0660 (were 0644 and 0666); the daemon sets the modes at every start. | Applications whose user is not in the daemon's group get `UNAVAILABLE: ... Permission denied`. | `usermod -aG emfor <user>` and restart the application, or set `file_mode = "0644"` and `lock_file_mode = "0666"` in `[store]`. |
+| 2 | Store files default to 0640 and 0660 (were 0644 and 0666); the daemon sets the modes at every start. | Applications whose user is not in the daemon's group get `UNAVAILABLE: ... Permission denied`. | Look at the group of the store files first (`ls -l`): the daemon does not change it ([chapter 12](12-operating.md#who-can-read-the-store)). Then `usermod -aG emfor <user>` and restart the application, or set `file_mode = "0644"` and `lock_file_mode = "0666"` in `[store]`. |
 | 3 | The main config file is checked like the `conf.d` files. | A main file writable by group or others, or owned by another user, stops the daemon from starting. | `chmod g-w,o-w /etc/emfor/emfor.toml`, `chown root /etc/emfor/emfor.toml`. The packages install it 0644 root. |
 | 4 | `accept_plaintext` defaults to `false` when `encrypt` is `true`. | A 0.7 member drops plaintext messages of 0.6 members that run with `encrypt = false`. | Turn encryption on in the whole group, or set `accept_plaintext = true` on 0.7 members until all are upgraded. |
 | 5 | A peer secret file must be owned by root or the daemon's user. | Config error at `peers.secret_file`. | `chown root /etc/emfor/peers.key`. |
@@ -138,6 +138,7 @@ A quick check before the restart, on each host:
 ```sh
 # emfor check-config                         # with the 0.7 binary
 # id www-data                                # the application users in group emfor?
+# ls -l /var/lib/emfor/                      # state.mdb and state.mdb-lock in group emfor?
 # stat -c '%U %a %n' /etc/emfor/emfor.toml /etc/emfor/peers.key
 # grep -rn 'check = "exec"' /etc/emfor/      # any check program that needs env_pass?
 ```

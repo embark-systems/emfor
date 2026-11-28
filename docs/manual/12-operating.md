@@ -438,6 +438,21 @@ An application needs read access to `state.mdb` and **write** access to
 | Every user may read | `file_mode = "0644"`. The lock file must still be writable by every reader. |
 | Every user may read, no group | `lock_file_mode = "0666"`. Any local user can then disturb other readers through the lock file; `emfor check-config` warns about it. |
 
+The daemon sets the modes and **not the group**. Files that an earlier install
+left can be in another group, and then adding users to `emfor` is not enough.
+Look first with `ls -l /var/lib/emfor/`; when `state.mdb` and `state.mdb-lock`
+are not in the group `emfor`, change that:
+
+```sh
+# chgrp emfor /var/lib/emfor/state.mdb /var/lib/emfor/state.mdb-lock
+```
+
+With the FreeBSD port the files are in `/var/db/emfor`, and a user joins the
+group with `pw groupmod emfor -m <user>`. Tried on a FreeBSD 15.1 VM whose
+store files were in `wheel` while the daemon ran as `emfor`: a user in the
+group `emfor` got `Permission denied` before the `chgrp` and an address after
+it. The `chgrp` was not tried on Linux, nor across a restart of the daemon.
+
 Tested in a container: a user outside the group gets
 `UNAVAILABLE: cannot open store /var/lib/emfor/state.mdb: Permission denied`;
 after joining the group its lookups work.
