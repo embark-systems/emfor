@@ -172,7 +172,10 @@ fn damaged_store_is_replaced_at_start() {
     drop(f);
     let corrupt = dir.path().join("state.mdb.corrupt");
     let d = Daemon::start_in(dir, &tcp_service("api.svc.emfor", &addr), &[]);
-    wait_for(|| corrupt.exists());
+    // Open only the new store: until the daemon has opened it, the path names
+    // the damaged file or, once that is moved away, nothing.
+    d.wait_log("emfor started");
+    assert!(corrupt.exists());
     let r = Reader::open(&d.store());
     wait_for(|| r.get("meta/heartbeat").is_some_and(|h| h != "0"));
     assert!(r.service("api.svc.emfor").is_some());

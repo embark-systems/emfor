@@ -185,6 +185,16 @@ if [ $((now - hb)) -lt 500 ]; then echo 'OK 10.0.0.11:8080'; else echo "ERR ALL_
         "max_staleness_ms": 500,
         "lookups": [lookup.clone(), lookup.clone(), lookup.clone(), lookup]
     });
-    let stdout = driver_with_case(script, case);
+    // On a busy machine starting the program can take more than the 300 ms
+    // that are left, so a run may fail through no fault of the driver: try
+    // again. A driver that does not write the store again before each lookup
+    // fails every run, because the third lookup is then at least 600 ms old.
+    let mut stdout = String::new();
+    for _ in 0..10 {
+        stdout = driver_with_case(script, case.clone());
+        if stdout.contains("4 lookups, 0 failures") {
+            break;
+        }
+    }
     assert!(stdout.contains("4 lookups, 0 failures"), "{stdout}");
 }

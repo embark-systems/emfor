@@ -262,15 +262,13 @@ fn reload_rejects_listen_change_and_applies_balance_and_ttl() {
         service("api.svc.emfor", &backends, "balance = \"failover\"\n")
     ));
     d.signal(Signal::SIGHUP);
-    wait_for(|| {
-        a_record(&ask(port, "api.svc.emfor", RecordType::A).unwrap())
-            .is_some_and(|(_, ttl)| ttl == 7)
-    });
+    // The ttl can show before the balance applies, so wait for both: two
+    // answers in a row name the first backend, which round-robin never does.
+    let answer = || a_record(&ask(port, "api.svc.emfor", RecordType::A).unwrap());
+    let first = Some(("192.0.2.1".into(), 7));
+    wait_for(|| answer() == first && answer() == first);
     for _ in 0..3 {
-        assert_eq!(
-            a_record(&ask(port, "api.svc.emfor", RecordType::A).unwrap()),
-            Some(("192.0.2.1".into(), 7))
-        );
+        assert_eq!(answer(), first);
     }
     let (_, err) = d.stop();
     assert!(err.contains("dns listen settings require restart"), "{err}");
