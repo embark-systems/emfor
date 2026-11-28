@@ -425,6 +425,12 @@ fn drained_backend_leaves_the_answers_and_returns() {
     d.write_config(&config(""));
     d.signal(Signal::SIGHUP);
     wait_for(|| ports(port) == both);
+    // The DNS view changes before the writer's commit reaches the store.
+    wait_for(|| {
+        reader
+            .service("api.svc.emfor")
+            .is_some_and(|r| !r.backends[0].drain)
+    });
     let rec = reader.service("api.svc.emfor").unwrap();
     assert!(!rec.backends[0].drain && rec.backends[0].checked_state.is_none());
     assert_eq!(rec.backends[0].state, emfor_format::HealthState::Healthy);
