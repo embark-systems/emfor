@@ -44,6 +44,24 @@ change in this release:
   and reload logs the SHA-256 of each config file it reads.
 - After the upgrade, `emfor status` and `/metrics` have new lines and series
   (clock offsets and silent checkers of peer members, `emfor_clock_jumps_total`).
+- **Coming from 0.6 or earlier: check the permissions of the store files.**
+  Since 0.7.0 `[store] file_mode` and `lock_file_mode` default to `0640` and
+  `0660` (they were `0644` and `0666`), and the daemon sets these modes on
+  existing files at every start. An application whose user is not in the group
+  of the store files gets `UNAVAILABLE` (`Permission denied`). The daemon sets
+  the mode and not the group, so look at the group first (`ls -l` on the store
+  and its `-lock` file): files that an earlier install left can have another
+  group than the daemon's. On a FreeBSD 15.1 VM they were `wheel` while the
+  daemon ran as `emfor`, so adding users to `emfor` alone was not enough
+  there. Give the two files the daemon's group (`chgrp emfor`), add the
+  application users to it (`usermod -aG emfor <user>`, on FreeBSD
+  `pw groupmod emfor -m <user>`) and restart the applications; or set
+  `file_mode = "0644"` and `lock_file_mode = "0666"` in `[store]` to keep the
+  old behaviour, which lets every local user write the lock file. Tried on
+  that VM with a temporary user in the group `emfor`: with the files in
+  `wheel`, `emfor lookup` answered `UNAVAILABLE` (exit status 3); after
+  `chgrp emfor` on the two files it gave an address (exit status 0). Not tried
+  on Linux, nor across a restart of the daemon. More under 0.7.0.
 
 - **Three small fixes around the clock of peer members and the log, and a
   threat-model note.** None of them is a stable interface.
