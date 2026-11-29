@@ -246,5 +246,69 @@ if $DRAIN on "$FILE" 127.0.0.1:9002 2>/dev/null; then fail "the script accepted 
 cmp -s "$FILE" /tmp/bad.toml || fail "the old file was not put back after check-config refused"
 echo "ok: when check-config refuses, the old file is put back"
 cp /tmp/keep.toml "$FILE"
+if out=$(EMFOR_RELOAD=false $DRAIN on "$FILE" 127.0.0.1:9002 2>&1); then fail "drain on succeeded although the reload failed"; fi
+case $out in
+    *"the reload failed (false)"*"may not have applied it"*) ;;
+    *) fail "no message about the failed reload: $out" ;;
+esac
+grep -q 'addr = "127.0.0.1:9002", drain = true' "$FILE" || fail "the file lost the change after a failed reload"
+echo "ok: a failed reload is reported and the file keeps the change"
+cp /tmp/keep.toml "$FILE"
+
+# --- emfor-peers-sync.sh: a failed reload is tried again by the next run
+# (a config of its own, which no daemon runs: only check-config reads it)
+P=/tmp/psync
+PF=$P/conf.d/50-peers.toml
+mkdir -p "$P/conf.d"
+cat > "$P/emfor.toml" <<CFG
+site = "dc1"
+include_dir = "conf.d"
+
+[store]
+path = "$P/state.mdb"
+
+[peers]
+listen = "127.0.0.1:5302"
+secret_file = "$P/peers.key"
+CFG
+head -c 48 /dev/urandom | base64 > "$P/peers.key"
+chmod 600 "$P/peers.key"
+peers_sync() { # RELOAD-COMMAND [OTHER-MEMBER]
+    printf '127.0.0.1:5302\n%s\n' "${2:-127.0.0.1:5303}" |
+        EMFOR_CONFIG=$P/emfor.toml EMFOR_RELOAD=$1 /usr/local/bin/emfor-peers-sync.sh "$PF" 2>&1
+}
+for run in first second; do
+    if out=$(peers_sync false); then fail "peers-sync: the $run run succeeded although the reload failed"; fi
+    case $out in
+        *"the reload failed (false)"*"the next run reloads again"*) ;;
+        *) fail "peers-sync: $run run: $out" ;;
+    esac
+    [ -f "$PF.reload-pending" ] || fail "peers-sync: $run run left no pending mark"
+done
+count="echo reload >> $P/reloads"
+out=$(peers_sync "$count") || fail "peers-sync: the retry failed: $out"
+[ ! -e "$PF.reload-pending" ] || fail "peers-sync: the pending mark stayed after a reload that worked"
+out=$(peers_sync "$count") || fail "peers-sync: an unchanged list failed: $out"
+[ "$(wc -l < "$P/reloads" | tr -d ' ')" = 1 ] || fail "peers-sync: expected one reload, got: $(cat "$P/reloads")"
+echo "ok: peers-sync retries a failed reload, and reloads once"
+# stopped while check-config runs: the new list is in FILE, not reloaded
+mkdir -p "$P/bin"
+printf '#!/bin/sh\nkill -KILL $PPID\n' > "$P/bin/emfor"
+chmod 755 "$P/bin/emfor"
+if out=$(PATH=$P/bin:$PATH; peers_sync "$count" 127.0.0.1:5304); then fail "peers-sync: the stopped run succeeded"; fi
+grep -q 5304 "$PF" || fail "peers-sync: the stopped run did not leave the new list: $out"
+out=$(peers_sync "$count" 127.0.0.1:5304) || fail "peers-sync: the run after a stopped one failed: $out"
+[ "$(wc -l < "$P/reloads" | tr -d ' ')" = 2 ] || fail "peers-sync: no reload after a run that was stopped"
+[ ! -e "$PF.reload-pending" ] || fail "peers-sync: the pending mark stayed"
+# a list that check-config refuses leaves no mark and causes no reload
+if out=$(printf '127.0.0.1:5307\n127.0.0.1:5308\n' |
+    EMFOR_CONFIG=$P/emfor.toml EMFOR_RELOAD=$count /usr/local/bin/emfor-peers-sync.sh "$PF" 2>&1); then
+    fail "peers-sync: accepted a list without this host"
+fi
+grep -q 5304 "$PF" || fail "peers-sync: the old list was not put back"
+[ ! -e "$PF.reload-pending" ] || fail "peers-sync: a refused list left a pending mark"
+out=$(peers_sync "$count" 127.0.0.1:5304) || fail "peers-sync: unchanged list after a refusal: $out"
+[ "$(wc -l < "$P/reloads" | tr -d ' ')" = 2 ] || fail "peers-sync: a refused list caused a reload"
+echo "ok: peers-sync reloads after a stopped run, not after a refused list"
 
 echo "ok: tests/deploy"

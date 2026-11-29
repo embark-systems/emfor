@@ -4,7 +4,8 @@
 # comes from emfor's SRV answers) and rolls a deploy over two backends with
 # examples/deploy/emfor-drain.sh, as docs/manual/12-operating.md, section
 # "A rolling deploy with drain", says: no request fails while a backend is
-# drained and stopped, and a request already in flight finishes.
+# drained and stopped, and a request already in flight finishes. It also
+# checks that examples/deploy/emfor-peers-sync.sh tries a failed reload again.
 set -eu
 image="${1:-nginx:mainline}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"

@@ -367,12 +367,14 @@ backends = [
 ```
 
 - 每台 backend 那一行必須一字不差寫成 `{ addr = "10.0.0.11:8080" },`，`}` 前面要有一個空格；遇到其他寫法的行，腳本會拒絕執行，什麼都不改。
-- 腳本會用 daemon 的使用者（`EMFOR_USER`，預設 `emfor`）執行 `emfor check-config`，再用 `systemctl reload emfor` reload（想用別的指令就設 `EMFOR_RELOAD`）。檢查失敗時，它會把舊檔案放回去。
+- 腳本會用 daemon 的使用者（`EMFOR_USER`，預設 `emfor`）執行 `emfor check-config`，再用 `systemctl reload emfor` reload；沒有 `systemctl` 的系統（例如 FreeBSD）改用 `service emfor reload`。想用別的指令就設 `EMFOR_RELOAD`。檢查失敗時，它會把舊檔案放回去。
+- reload 失敗時，檔案裡的修改會留著，腳本也會告訴你。等 reload 能用了，再跑一次同樣的指令；不然 emfor 會在下一次成功的 reload 或重新啟動時套用。
+- FreeBSD 沒有 `ss`，所以不能用 `wait-idle`，改成固定等一段時間。
 - `wait-ready` 要等到出現一次比這個指令更晚的檢查，而且檢查連續 SETTLE 秒（預設 10）都是 `healthy`，才會返回。SETTLE 必須大於 `fall × interval + timeout`。
 - drain 是每台主機各自的設定：如果很多台應用程式主機都跑 emfor，請在每一台上執行 `on`（或把同一個 `conf.d` 檔案部署到每一台）。
 - 一次只處理一台 backend：所有 backend 都被 drain 的服務會回答 `ALL_DOWN`。
 
-根據 CHANGELOG，這支腳本在測試容器裡跑過；但沒有為了這份手冊跑過。
+Linux 上由 `tests/deploy/` 測這支腳本。FreeBSD 15.1（arm64）上用 emfor 0.8.0 手動跑過 `on`、`off` 和 `wait-ready`，對象是另一個服務名稱的第二個實例。
 
 ## 出了問題的時候
 

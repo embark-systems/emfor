@@ -545,8 +545,15 @@ steps 1, 2, 4 and 5 (it needs `jq`, and `ss` for `wait-idle`):
 - Each backend line must be written exactly `{ addr = "10.0.0.11:8080" },`,
   with a space before `}`; the script refuses other lines and changes nothing.
 - It runs `emfor check-config` as the daemon's user (`EMFOR_USER`, default
-  `emfor`) and reloads with `systemctl reload emfor` (`EMFOR_RELOAD` for
-  another command). It puts the old file back if the check fails.
+  `emfor`) and reloads with `systemctl reload emfor`, or with
+  `service emfor reload` where there is no `systemctl` (as on FreeBSD); set
+  `EMFOR_RELOAD` for another command. It puts the old file back if the check
+  fails.
+- If the reload fails, the file keeps the change and the script says so. Run
+  the same command again once the reload works; otherwise emfor applies the
+  change at its next successful reload or restart.
+- FreeBSD has no `ss`, so `wait-idle` does not work there: wait a fixed time
+  instead.
 - `wait-ready` returns only after a check newer than the command, and after
   the checks said `healthy` for SETTLE seconds in a row (default 10). SETTLE
   must exceed `fall × interval + timeout`.
@@ -555,8 +562,9 @@ steps 1, 2, 4 and 5 (it needs `jq`, and `ss` for `wait-idle`):
 - Do one backend at a time: a service with every backend drained answers
   `ALL_DOWN`.
 
-The CHANGELOG records that this script was run in a test container; it was
-not run for this manual.
+`tests/deploy/` runs the script on Linux. On FreeBSD 15.1 (arm64), `on`,
+`off` and `wait-ready` were run by hand with emfor 0.8.0, against a second
+instance under another service name.
 
 ## When something went wrong
 

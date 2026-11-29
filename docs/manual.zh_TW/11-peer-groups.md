@@ -219,13 +219,15 @@ previous_secret_file = "/etc/emfor/peers.key.old"
 
 `members` 可以靠 reload 修改，所以主機會來來去去的群組，可以用 timer 讓成員清單保持最新。
 [examples/deploy/emfor-peers-sync.sh](../../examples/deploy/emfor-peers-sync.sh)
-會從標準輸入讀成員清單，寫進一個只有 `[peers] members` 的 `conf.d` 檔案，再用 daemon 的使用者執行 `emfor check-config`；檢查失敗就把舊檔案放回去，最後 reload：
+會從標準輸入讀成員清單，寫進一個只有 `[peers] members` 的 `conf.d` 檔案，再用 daemon 的使用者執行 `emfor check-config`；檢查失敗就把舊檔案放回去，最後用 `systemctl reload emfor` reload。沒有 `systemctl` 的系統（例如 FreeBSD）改用 `service emfor reload`；想用別的指令就設 `EMFOR_RELOAD`：
 
 ```sh
 # some-command-that-lists-the-hosts | /usr/local/sbin/emfor-peers-sync.sh /etc/emfor/conf.d/50-peers.toml
 ```
 
-如果清單少於 2 個或多於 64 個項目（通常是 API 回了空的結果），或有一行不是位址，腳本會保留舊的檔案。`[peers]` 的其他設定留在主設定檔裡。透過 reload 加入的成員，一開始算不存活；被移除的成員則會被遺忘。根據 CHANGELOG，這支腳本在測試容器裡跑過；但沒有為了這份手冊跑過。
+如果清單少於 2 個或多於 64 個項目（通常是 API 回了空的結果），或有一行不是位址，腳本會保留舊的檔案。`[peers]` 的其他設定留在主設定檔裡。透過 reload 加入的成員，一開始算不存活；被移除的成員則會被遺忘。
+
+reload 失敗，或腳本在 reload 之前被中斷時，檔案裡會留著新的清單，旁邊還有一個 `50-peers.toml.reload-pending`。下一次執行時，就算清單沒變也會再 reload 一次；reload 成功之前，每次執行都以失敗結束。Linux 上由 `tests/deploy/` 檢查這件事。reload 失敗和下一次重試，也在 FreeBSD 15.1（arm64）上用 emfor 0.8.0 手動試過，對象是另一個服務名稱的第二個實例。
 
 ## 從 0.6 升級群組
 

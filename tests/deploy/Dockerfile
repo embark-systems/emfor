@@ -20,5 +20,6 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/debug/emfor /usr/local/bin/emfor
 COPY examples/deploy/emfor-drain.sh /usr/local/bin/emfor-drain.sh
+COPY examples/deploy/emfor-peers-sync.sh /usr/local/bin/emfor-peers-sync.sh
 COPY tests/deploy/inside.sh /inside.sh
 ENTRYPOINT ["/bin/sh", "/inside.sh"]

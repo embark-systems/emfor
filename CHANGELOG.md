@@ -9,6 +9,33 @@
   `kill`. A copy of the example unit that you installed does not change by
   itself.
 
+- **`emfor-drain.sh` reloads on FreeBSD and says when a reload fails.** Without
+  `EMFOR_RELOAD`, examples/deploy/emfor-drain.sh now uses
+  `service emfor reload` where there is no `systemctl`. Before, on FreeBSD it
+  changed the file and then failed with `sh: systemctl: not found`. When the
+  reload fails, the script now says that the file has the change and emfor may
+  not have applied it, and exits with status 1 (before, with the status of the
+  reload command). The file is not put back. Without arguments the script now
+  prints the whole of its help text; the last lines were missing. Run on
+  FreeBSD 15.1 (arm64) with emfor 0.8.0 and a renamed copy of the port's rc
+  script: `on`, `off`, `wait-ready`, the old file put back after a refused
+  `check-config`, and `check-config` as the daemon's user through `su -m`. The
+  new default was run there with a stand-in `service` command.
+
+- **`emfor-peers-sync.sh` tries a failed reload again.** After a reload that
+  failed, the new list stayed in the file, and the next run found it unchanged
+  and ended without a reload, so a timer reported one failure and emfor kept
+  the old members until another reload or restart. The same happened after a
+  run that was stopped while `check-config` ran. The script now makes
+  `FILE.reload-pending` before it changes the file and removes it when a reload
+  works (or when it puts the old file back), and a run that finds the list
+  unchanged reloads again while it is there. Like `emfor-drain.sh`, it now uses
+  `service emfor reload` where there is no `systemctl`. Run on FreeBSD 15.1
+  (arm64) with emfor 0.8.0 and a renamed copy of the port's rc script: a new
+  list applied by the reload, a failed reload tried again by the next run, a
+  pending reload held back while `check-config` refuses the config, and the new
+  default with a stand-in `service` command.
+
 ## 0.8.0 — 2026-11-25
 
 **Breaking.** Interfaces that docs/compatibility.md lists as stable and that

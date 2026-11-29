@@ -33,8 +33,9 @@
 # user, so that a plugin the config declares does not run as root.
 # Environment:
 #   EMFOR_USER     the user emfor runs as (default "emfor")
-#   EMFOR_RELOAD   how to reload (default "systemctl reload emfor"; FreeBSD:
-#                  "service emfor reload")
+#   EMFOR_RELOAD   how to reload (default "systemctl reload emfor", or
+#                  "service emfor reload" where there is no systemctl, as on
+#                  FreeBSD)
 #   EMFOR_CONFIG   the config file, passed as --config to emfor (default: the
 #                  path built into emfor)
 #   EMFOR_SERVICE  the service name, when ADDR is a backend of more than one
@@ -43,11 +44,18 @@
 # Needs jq (for status --json) and, for wait-idle, ss (iproute2). The script
 # changes nothing but FILE. It writes the new line to FILE.new, moves it over
 # FILE (same mode and owner), runs check-config, and puts the old FILE back if
-# check-config refuses; only then does it reload.
+# check-config refuses; only then does it reload. If the reload fails, FILE
+# keeps the change and the script says so.
 set -eu
 
 die() { echo "emfor-drain: $*" >&2; exit 1; }
-reload=${EMFOR_RELOAD:-systemctl reload emfor}
+if [ -n "${EMFOR_RELOAD:-}" ]; then
+    reload=$EMFOR_RELOAD
+elif command -v systemctl >/dev/null 2>&1; then
+    reload="systemctl reload emfor"
+else
+    reload="service emfor reload"
+fi
 service=${EMFOR_SERVICE:-}
 emfor_cmd() { if [ -n "${EMFOR_CONFIG:-}" ]; then c=$1; shift; emfor "$c" --config "$EMFOR_CONFIG" "$@"; else emfor "$@"; fi; }
 
@@ -129,7 +137,7 @@ edit() { # on|off FILE ADDR
         fi
         rm -f "$file.old"
     fi
-    sh -c "$reload"
+    sh -c "$reload" || die "the reload failed ($reload). $file has the change for '$mode $addr', but emfor may not have applied it: run this command again once the reload works, or emfor applies it at its next successful reload or restart"
 }
 
 cmd=${1:-}
@@ -187,7 +195,7 @@ case "$cmd" in
         done
         ;;
     *)
-        sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//' >&2
+        sed -n '2,/^set -eu$/s/^# \{0,1\}//p' "$0" >&2
         exit 2
         ;;
 esac

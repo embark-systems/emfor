@@ -416,7 +416,9 @@ can be kept up to date by a timer.
 [examples/deploy/emfor-peers-sync.sh](../../examples/deploy/emfor-peers-sync.sh)
 takes the list of members on standard input, writes it to one `conf.d` file
 that holds only `[peers] members`, runs `emfor check-config` as the daemon's
-user, puts the old file back if that fails, and reloads:
+user, puts the old file back if that fails, and reloads with
+`systemctl reload emfor`, or with `service emfor reload` where there is no
+`systemctl` (as on FreeBSD); set `EMFOR_RELOAD` for another command:
 
 ```sh
 # some-command-that-lists-the-hosts | /usr/local/sbin/emfor-peers-sync.sh /etc/emfor/conf.d/50-peers.toml
@@ -425,8 +427,14 @@ user, puts the old file back if that fails, and reloads:
 It keeps the old file when the list has fewer than 2 or more than 64 entries
 (an empty answer from the API is the usual cause) or a line that is not an
 address. The rest of `[peers]` stays in the main file. A member added by a
-reload starts as not live; a removed one is forgotten. The CHANGELOG records
-that this script was run in a test container; it was not run for this manual.
+reload starts as not live; a removed one is forgotten.
+
+If the reload fails, or the script is stopped before it, the file keeps the
+new list and the script leaves `50-peers.toml.reload-pending` next to it. The next run reloads again even
+when the list has not changed, and fails until a reload works. `tests/deploy/`
+checks this on Linux. A failed reload and the next run were also tried by hand
+on FreeBSD 15.1 (arm64) with emfor 0.8.0, against a second instance under
+another service name.
 
 ## Upgrading a group from 0.6
 
