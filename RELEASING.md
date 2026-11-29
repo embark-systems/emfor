@@ -27,8 +27,9 @@ Change the current version to `X.Y.Z` in each of these:
 | `clients/perl/lib/Emfor.pm` | `our $VERSION` |
 | `clients/php/emfor.c` | `PHP_EMFOR_VERSION` |
 | `clients/go/README.md` | the `go get ...@vX.Y.Z` line |
-| `docs/manual/04-installing.md`, `docs/manual/09-clients*.md` and the same files in `docs/manual.zh_TW/` | every `vX.Y.Z` tag in an install command (`go get`, `git clone --branch`, `pip install`, the Cargo `tag`); on the client pages also the release they describe, the `libemfor.so.X.Y` name and, on the Rust page, the `lmdb-master-sys` version of `Cargo.lock` |
-| `docs/compatibility.md` | the `libemfor.so.X.Y` example |
+| `docs/manual/04-installing.md`, `docs/manual/09-clients*.md` and the same files in `docs/manual.zh_TW/` | every `vX.Y.Z` tag in an install command (`go get`, `git clone --branch`, `pip install`, the Cargo `tag`) and the deb and rpm file names; on the client pages also the release they describe, the `libemfor.so.X.Y` name and, on the Rust page, the `lmdb-master-sys` version of `Cargo.lock` |
+| `README.md`, `02-quick-start.md` and `18-config-reference.md` in `docs/manual/` and `docs/manual.zh_TW/` | the release the manual and the key list describe, and the output of `emfor --version` |
+| `docs/compatibility.md`, `clients/python/README.md` | the `libemfor.so.X.Y` example (the Python one also `libemfor.X.Y.dylib`) |
 | `packages/freebsd/Makefile` | `DISTVERSION` |
 
 Then run `cargo build` so `Cargo.lock` takes the new version, and
@@ -39,8 +40,11 @@ copy. After the release, send the same change (`DISTVERSION`, `Makefile.crates`,
 `distinfo` from `make makesum`) to the ports tree as an update of that port.
 The deb and rpm take their version from `Cargo.toml`: nothing else to change
 ([packages/README.md](packages/README.md)). The tests in
-`clients/rust/tests/versions.rs` fail until the six files
-above match `Cargo.toml` and `Makefile.crates` matches `Cargo.lock`.
+`clients/rust/tests/versions.rs` fail until the files above match
+`Cargo.toml` and `Makefile.crates` matches `Cargo.lock`. In the manual they
+do not check the statements that something was run or tested with a release,
+or which version the FreeBSD ports tree had at the time of writing: change
+those only when they are true.
 
 If the release changes the store format (`meta/schema_version`, see
 `docs/spectra/specs/state-store/spec.md`) or the plugin protocol, say so at
