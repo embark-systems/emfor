@@ -27,6 +27,12 @@ fn service(name: &str, backends: &[String]) -> String {
     )
 }
 
+/// Scrape until the answer is 200. The endpoint answers 503 until the writer
+/// has applied the first layout, which can be after `emfor started`.
+fn wait_ready(addr: SocketAddr) {
+    wait_for(|| scrape(addr).starts_with("HTTP/1.1 200 OK\r\n"));
+}
+
 /// Scrape until the body has a line equal to `line`.
 fn wait_line(addr: SocketAddr, line: &str) -> String {
     let mut last = String::new();
@@ -163,8 +169,7 @@ fn empty_metrics_table_listens_on_5301() {
     }
     let d = Daemon::spawn("[metrics]\n");
     d.wait_log("emfor started");
-    let resp = scrape(default);
-    assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "{resp}");
+    wait_ready(default);
     let (code, log) = d.stop();
     assert_eq!(code, 0, "{log}");
 }
@@ -190,6 +195,7 @@ fn reload_rejects_listen_change() {
     let addr = free_tcp();
     let d = Daemon::spawn(&metrics_table(addr));
     d.wait_log("emfor started");
+    wait_ready(addr);
     let other = free_tcp();
     d.write_config(&metrics_table(other));
     d.signal(Signal::SIGHUP);
@@ -241,6 +247,7 @@ fn reload_rejects_allow_change() {
     let table = |allow: &str| format!("[metrics]\nlisten = [\"{addr}\"]\nallow = {allow}\n\n");
     let d = Daemon::spawn(&table("[\"127.0.0.0/8\"]"));
     d.wait_log("emfor started");
+    wait_ready(addr);
     d.write_config(&table("[\"127.0.0.0/8\", \"192.0.2.0/24\"]"));
     d.signal(Signal::SIGHUP);
     d.wait_log("reload rejected");
@@ -267,6 +274,7 @@ fn slow_client_closed() {
     let addr = free_tcp();
     let d = Daemon::spawn(&metrics_table(addr));
     d.wait_log("emfor started");
+    wait_ready(addr);
     let mut idle = sockets(|| TcpStream::connect(addr)).unwrap();
     idle.set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
