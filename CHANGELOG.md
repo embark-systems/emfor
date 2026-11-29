@@ -9,9 +9,10 @@
   daemon's DNS server (`[dns]`) does it for requests over UDP and TCP (over UDP
   before its rate limit applies), and emfor-check's `dns` check for the answers
   of the backend it checks. 0.26.4 caps the room it reserves. 0.8.0 is built
-  with 0.26.3; `Cargo.lock` and the FreeBSD port's crate list now take 0.26.4.
-  Until you run a build with it, use a firewall to limit who can reach a
-  `[dns]` listener that is not on loopback.
+  with 0.26.3; `Cargo.lock` and the FreeBSD port's crate list now take 0.26.4,
+  and the crates require at least that version. Until you run a build with it,
+  use a firewall to limit who can reach a `[dns]` listener that is not on
+  loopback.
 
 - **`systemctl reload` no longer needs `/bin/kill`.** On a Debian system
   without the `procps` package the reload of the deb's unit failed
