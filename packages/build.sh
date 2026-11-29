@@ -23,6 +23,8 @@ exec docker run --rm ${platform:+--platform "$platform"} \
     "$tag" sh -c '
         set -eu
         cargo build --release --locked -p emfor-daemon -p emfor-check
+        # The license notices of what is linked in, which both packages carry.
+        python3 tools/third-party-notices.py
         rm -f packages/dist/*.deb packages/dist/*.rpm
         cargo deb -p emfor-daemon --no-build -o packages/dist/
         cargo generate-rpm -p crates/emfor-daemon -o packages/dist/

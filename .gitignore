@@ -4,6 +4,8 @@
 /clients/build/
 # deb and rpm built by packages/build.sh, and what tools/sign-packages.sh adds
 /packages/dist/
+# license notices written by tools/third-party-notices.py
+/packages/notices/
 __pycache__/
 /tests/spike/probe/target
 /tests/spike/probe/Cargo.lock

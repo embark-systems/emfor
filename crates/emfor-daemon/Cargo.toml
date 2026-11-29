@@ -99,6 +99,9 @@ assets = [
     ["../../examples/prometheus/*", "usr/share/doc/emfor/examples/prometheus/", "644"],
     ["../../docs/manual/*.md", "usr/share/doc/emfor/manual/", "644"],
     ["../../README.md", "usr/share/doc/emfor/", "644"],
+    # Written by tools/third-party-notices.py before the packages are made.
+    ["../../packages/notices/THIRD-PARTY", "usr/share/doc/emfor/", "644"],
+    ["../../packages/notices/COPYRIGHT-rust-std.html", "usr/share/doc/emfor/", "644"],
 ]
 
 [package.metadata.deb.systemd-units]
@@ -127,6 +130,8 @@ assets = [
     { source = "../../docs/manual/*.md", dest = "/usr/share/doc/emfor/manual/", mode = "644", doc = true },
     { source = "../../examples/prometheus/*", dest = "/usr/share/doc/emfor/examples/prometheus/", mode = "644", doc = true },
     { source = "../../LICENSE", dest = "/usr/share/licenses/emfor/LICENSE", mode = "644", license = true },
+    { source = "../../packages/notices/THIRD-PARTY", dest = "/usr/share/licenses/emfor/THIRD-PARTY", mode = "644", license = true },
+    { source = "../../packages/notices/COPYRIGHT-rust-std.html", dest = "/usr/share/licenses/emfor/COPYRIGHT-rust-std.html", mode = "644", license = true },
     { source = "../../README.md", dest = "/usr/share/doc/emfor/README.md", mode = "644", doc = true },
 ]
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The deb and rpm carry the third-party license notices.** The two programs
+  contain many crates and the C code that some of them bundle (LMDB, AWS-LC),
+  and their licenses ask for notices to come with a binary. Before, the
+  packages held only emfor's own license. `tools/third-party-notices.py`, which
+  `packages/build.sh` runs, writes `THIRD-PARTY` (every linked crate with its
+  license, copyright and notice files) and `COPYRIGHT-rust-std.html` (the Rust
+  standard library). The deb installs them in `/usr/share/doc/emfor/`, the rpm
+  in `/usr/share/licenses/emfor/`. Making a package with `cargo deb` or
+  `cargo generate-rpm` by hand now needs the script run first.
+
 - **hickory 0.26.4 (GHSA-jwf5-j4q9-4jj8, severity low).** Before reading a DNS
   message, hickory up to 0.26.3 reserves room for as many questions as the
   header announces, without a limit: hickory-proto, which the advisory names,

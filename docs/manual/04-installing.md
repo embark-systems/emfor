@@ -41,6 +41,7 @@ What a package installs:
 | `/etc/emfor/emfor.toml` | A config that only sets `include_dir = "conf.d"`. Kept on upgrade. |
 | `/etc/emfor/conf.d/` | Your service files go here; a `README` explains it. |
 | `/usr/share/doc/emfor/` | The commented example config, the Prometheus rules in `examples/prometheus/` and the manual in `manual/`. |
+| `THIRD-PARTY`, `COPYRIGHT-rust-std.html` | The license notices of the third-party code in the two programs: in `/usr/share/doc/emfor/` (deb) or `/usr/share/licenses/emfor/` (rpm). |
 
 The scripts create the user and group `emfor` and make `/etc/emfor` and
 `/etc/emfor/conf.d` owned by root with mode 0755. The store directory

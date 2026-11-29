@@ -8,6 +8,7 @@ Packaging of emfor for the systems it is deployed on.
 | `deb/`, `rpm/`, `common/` | The deb and rpm packages: the maintainer scripts of each, and the files they share (the systemd unit, the packaged config, the `conf.d` README). The package metadata (name, assets, dependencies) is in `[package.metadata.deb]` and `[package.metadata.generate-rpm]` of [`crates/emfor-daemon/Cargo.toml`](../crates/emfor-daemon/Cargo.toml). |
 | `Dockerfile`, `build.sh` | The builder image and the script that builds both packages into `dist/`. |
 | `dist/` | The built `.deb` and `.rpm`. Build output: do not commit it. |
+| `notices/` | The license notices that go into both, written by `tools/third-party-notices.py`. Build output: do not commit it. |
 
 ## Building the deb and rpm
 
@@ -23,6 +24,18 @@ It builds the image `emfor-packages` (Debian 11 with Rust, `cargo-deb` and
 the binaries run on Debian 11 and later, Ubuntu 20.04 and later, and RHEL 9
 and its relatives (glibc 2.34). The version is the one in `Cargo.toml`.
 The packages that `build.sh` writes are not signed.
+
+Before it makes the packages, `build.sh` runs
+[`tools/third-party-notices.py`](../tools/third-party-notices.py), which writes
+`notices/THIRD-PARTY` (the crates linked into the two programs for this
+architecture, with the license and notice files they publish, those of the C
+code they bundle among them, such as LMDB and AWS-LC) and
+`notices/COPYRIGHT-rust-std.html` (the toolchain's notices for the Rust
+standard library). The script stops the build when a crate publishes no license
+file and the script does not name it, or when a file it expects in a bundled
+library has moved: after a dependency update that does that, look at the crate
+and change the lists at the top of the script. To run `cargo deb` or `cargo
+generate-rpm` by hand, run the script first.
 
 ## Signing
 
@@ -53,7 +66,8 @@ other distributions, an apt or dnf repository.
 | `/usr/lib/systemd/system/emfor.service` | [`common/emfor.service`](common/emfor.service): the hardened unit of [`examples/systemd/`](../examples/systemd/emfor.service) with the binary under `/usr/bin`. |
 | `/etc/emfor/emfor.toml` | A config that only sets `include_dir = "conf.d"`: no service until you add one. Kept on upgrade (a conffile). |
 | `/etc/emfor/conf.d/` | For the services, one file per group (`01-`, `10-`, `99-` prefixes); a `README` explains it. |
-| `/usr/share/doc/emfor/` | The commented example config, the Prometheus rules (`examples/prometheus/`) and the manual (`manual/`). |
+| `/usr/share/doc/emfor/` | The commented example config, the Prometheus rules (`examples/prometheus/`) and the manual (`manual/`). In the deb also the license notices, `THIRD-PARTY` and `COPYRIGHT-rust-std.html`, next to `copyright`. |
+| `/usr/share/licenses/emfor/` | rpm only: `LICENSE`, `THIRD-PARTY` and `COPYRIGHT-rust-std.html`. |
 
 Both packages depend on `ca-certificates`: an http check with
 `scheme = "https"` and certificate verification on builds its client with the
