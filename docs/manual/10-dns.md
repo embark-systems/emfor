@@ -1,6 +1,6 @@
 # 10. DNS
 
-[Contents](README.md) · Previous: [9. Client libraries](09-clients.md) · Next: [11. Peer groups](11-peer-groups.md)
+[Contents](README.md) · Previous: [9.6 Rust client](09-clients-rust.md) · Next: [11. Peer groups](11-peer-groups.md)
 
 The daemon can answer DNS queries for its services, so that programs without
 a client library (a proxy, a shell script, a program you cannot change) get a

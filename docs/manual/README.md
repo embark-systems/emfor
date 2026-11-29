@@ -24,6 +24,12 @@ one table.
 | 7 | [Plugins and emfor-check](07-plugins.md) | check databases, LDAP, DNS, RADIUS, SIP, Diameter, SMTP, AMQP, MongoDB, gRPC or QUIC, or write your own check |
 | 8 | [How a backend is chosen](08-choosing-a-backend.md) | pick a `balance` method and use backups, drain and slow start |
 | 9 | [Client libraries](09-clients.md) | look up a backend from Rust, C, Go, Python, Perl or PHP |
+| 9.1 | [C client](09-clients-c.md) | use `libemfor` from C |
+| 9.2 | [Go client](09-clients-go.md) | use the Go package |
+| 9.3 | [Perl client](09-clients-perl.md) | use the Perl module |
+| 9.4 | [PHP client](09-clients-php.md) | use the PHP extension, also under PHP-FPM |
+| 9.5 | [Python client](09-clients-python.md) | use the Python package |
+| 9.6 | [Rust client](09-clients-rust.md) | use the Rust crate |
 | 10 | [DNS](10-dns.md) | serve programs that cannot use a client library |
 | 11 | [Peer groups](11-peer-groups.md) | let the hosts of a data centre share check results |
 | 12 | [Operating emfor](12-operating.md) | use `emfor status` and `emfor lookup`, reload, read metrics and logs, look after the store |

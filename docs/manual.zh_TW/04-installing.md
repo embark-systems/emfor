@@ -231,7 +231,7 @@ $ cd clients/rust
 # cargo cinstall --release --features capi --prefix /usr/local
 ```
 
-這會裝好 `libemfor.so`（0.7.x 的 soname 是 `libemfor.so.0.7`）、`libemfor.a`、標頭檔 `emfor.h`，以及給 `pkg-config` 用的 `emfor.pc`。
+這會裝好 `libemfor.so`（0.8.x 的 soname 是 `libemfor.so.0.8`）、`libemfor.a`、標頭檔 `emfor.h`，以及給 `pkg-config` 用的 `emfor.pc`。
 
 | 語言 | 安裝 |
 | --- | --- |
@@ -240,8 +240,8 @@ $ cd clients/rust
 | Go | 先裝 `libemfor`，再 `go get github.com/embark-systems/emfor/clients/go@v0.8.0`。需要 cgo 與 `pkg-config emfor`。 |
 | Python | 先裝 `libemfor`，再 `pip install clients/python`（Python 3.9 或更新；它用 `ctypes`）。函式庫不在標準目錄時，把 `EMFOR_LIBRARY` 設成函式庫的路徑。 |
 | Perl | 先裝 `libemfor`，再到 `clients/perl` 執行：`perl Makefile.PL && make -f Makefile.xs && make -f Makefile.xs install`。 |
-| PHP | 先裝 `libemfor`，再從 `clients/php` 的複本用 `phpize` 建出 extension（見[第 9 章](09-clients.md#php)），並啟用 `extension=emfor`。需要 PHP 8.1 或更新。 |
+| PHP | 先裝 `libemfor`，再從 `clients/php` 的複本用 `phpize` 建出 extension（見 [PHP client](09-clients-php.md)），並啟用 `extension=emfor`。需要 PHP 8.1 或更新。 |
 
 盡量用 shared library：它只匯出 `emfor_*` 符號，所以裡面的 LMDB 不會和同一個行程裡的其他 LMDB 衝突。
 
-各個 client 怎麼用，見[第 9 章](09-clients.md)。
+各個 client 怎麼用，見[第 9 章](09-clients.md)，每個語言各有一頁。

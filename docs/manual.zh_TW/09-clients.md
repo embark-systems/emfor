@@ -1,10 +1,46 @@
 # 9. Client 函式庫
 
-[手冊](README.md) · 上一章：[8. 如何選出 backend](08-choosing-a-backend.md) · 下一章：[10. DNS](10-dns.md)
+[手冊](README.md) · 上一章：[8. 如何選出 backend](08-choosing-a-backend.md) · 下一章：[9.1 C client](09-clients-c.md)
 
 client 函式庫只回答一個問題：「這個服務，現在我該連到哪個 `ip:port`？」它讀本機的 store，照[第 8 章](08-choosing-a-backend.md)的方式挑一個 backend，然後回傳。它不會往網路送任何東西，也不會重試、不會幫你連線、不做連線池：這些都還是你的應用程式要處理。
 
-每個 client 都只有一個函式 `lookup(service, affinity_key)`，錯誤也都是同樣四種。下面每個範例都在 Debian 容器裡建置過，並且搭配一個正在執行的 emfor 0.7.0 daemon 跑過；函式庫的安裝方式請看[第 4 章](04-installing.md#client-函式庫)。
+每個 client 都只有一個函式 `lookup(service, affinity_key)`，錯誤也都是同樣四種。這一章講各語言共通的部分。每個語言另外有自己的一頁，裡面有安裝步驟、完整的程式，以及你可能看到的訊息：
+
+| 語言 | `libemfor` | 包裝函式庫怎麼來 |
+| --- | --- | --- |
+| [C](09-clients-c.md) | 需要 | 不用：`libemfor` 本身就是 C client |
+| [Go](09-clients-go.md) | 需要 | `go get` 對應發行版的版本 |
+| [Perl](09-clients-perl.md) | 需要 | 用發行版的原始碼建置 |
+| [PHP](09-clients-php.md) 8.1 以上 | 需要 | 用發行版的原始碼建置 |
+| [Python](09-clients-python.md) 3.9 以上 | 需要 | 從發行版的 tag `pip install` |
+| [Rust](09-clients-rust.md) | 不需要 | 在 Cargo 依賴發行版的 tag |
+
+那幾頁上的程式，都在 arm64 的 Debian 13 容器裡建置過，並且搭配 emfor 0.8.0 daemon 跑過；`libemfor`、daemon 和各語言的包裝函式庫都是用 `v0.8.0` tag 做出來的。這份手冊沒有在 macOS、FreeBSD 或 amd64 上跑過這些程式。
+
+## 範例用到的服務
+
+想自己跑那些程式的話，讓 daemon 設定下面這些服務（用 0.8.0 的 `emfor check-config` 檢查過），再在每個 backend 的位址上開一個 TCP 伺服器，例如 `python3 -m http.server 8080 --bind 127.0.0.1`。port 5999 沒有人在聽，所以 `db.svc.emfor` 是掛掉的。`v6.svc.emfor` 的 backend 用 IPv6；`cache.svc.emfor` 是 `sticky`：同一個 affinity key 會拿到同一個 backend。
+
+```toml
+# /etc/emfor/emfor.toml
+[services."web.svc.emfor"]
+check = "tcp"
+backends = ["127.0.0.1:8080", "127.0.0.2:8080"]
+
+[services."v6.svc.emfor"]
+check = "tcp"
+backends = ["[::1]:8081"]
+
+[services."cache.svc.emfor"]
+check = "tcp"
+balance = "sticky"
+backends = ["127.0.0.1:8080", "127.0.0.2:8080", "127.0.0.3:8080"]
+
+[services."db.svc.emfor"]
+check = "tcp"
+on_all_down = "closed"
+backends = ["127.0.0.1:5999"]
+```
 
 ## 所有 client 的共通之處
 
@@ -29,6 +65,16 @@ IPv4 是 `ip:port`，IPv6 是 `[ip]:port`，可以直接丟給連線函式。aff
 
 store 過期不算錯誤：結果由 `on_all_down` 決定（[第 8 章](08-choosing-a-backend.md#層級)）。
 
+### 連線與重試
+
+查詢只給你位址，連線是應用程式自己的事。
+
+- 每開一條新連線就查一次，不要把位址留著重複用。
+- 連線要設 timeout。backend 可能在兩次健康檢查之間壞掉。
+- 連不上就再查一次，多試幾次。`round-robin` 通常會換一個 backend；`failover`，以及用同一個 key 的 `sticky`，會一直給同一個，要等健康檢查發現它壞了才會換（照[快速上手](02-quick-start.md)的設定，大約六秒）。
+- 查詢成功不代表 backend 一定活著：`on_all_down = "open"`（預設值）時，就算服務的 backend 全掛了，還是會回一個答案。
+- 如果是查詢本身失敗，馬上再試也沒用：照上面各種錯誤的方式處理。
+
 ### 環境
 
 行程第一次查詢時會讀這些變數，`fork` 之後子行程會再讀一次：
@@ -51,6 +97,7 @@ store 過期不算錯誤：結果由 `on_all_down` 決定（[第 8 章](08-choos
 
 不在這個群組裡的使用者會看到
 `UNAVAILABLE: cannot open store /var/lib/emfor/state.mdb: Permission denied`。
+已經在跑的行程不會拿到新群組：`usermod` 之後要重新啟動應用程式（PHP-FPM 也一樣）。
 請看[第 12 章](12-operating.md#誰能讀取-store)。
 
 ### 執行緒、fork 與被替換的 store
@@ -78,186 +125,6 @@ store 過期不算錯誤：結果由 `on_all_down` 決定（[第 8 章](08-choos
 | 對 daemon 的 DNS A 查詢，中位數 | 24.8 µs | 4.6 µs |
 
 Go、Python、Perl 和 PHP 還要再加上各自的呼叫開銷。執行緒加到大約四個之前，吞吐量會跟著上升；再多的話，速度就卡在 store 共用的 reader lock 上。一次 `sticky` 查詢，每個候選每一單位的權重都要算一次 MD5。結論是：每個請求都查一次，不要只在啟動時查。把答案快取起來，健康檢查就沒有意義了。
-
-## C
-
-```c
-#include <emfor.h>
-#include <stdio.h>
-
-int main(int argc, char **argv)
-{
-    const char *service = argc > 1 ? argv[1] : "web.svc.emfor";
-    char addr[EMFOR_ADDR_MAX];
-
-    emfor_status st = emfor_lookup(service, NULL, addr, sizeof addr);
-    if (st != EMFOR_OK) {
-        fprintf(stderr, "%s: %s\n", emfor_status_name(st), emfor_last_error());
-        return 1;
-    }
-    printf("%s\n", addr);
-    return 0;
-}
-```
-
-```console
-$ cc app.c $(pkg-config --cflags --libs emfor) -o app
-$ ./app
-127.0.0.1:8080
-$ ./app nope.svc.emfor
-NOT_FOUND: no service named "nope.svc.emfor"
-```
-
-| 函式 | |
-| --- | --- |
-| `emfor_status emfor_lookup(const char *name, const char *affinity_key, char *out, uintptr_t out_len)` | 把位址和結尾的 NUL 寫進 `out`。`affinity_key` 可以是 `NULL`。失敗時不會動到 `out`。 |
-| `const char *emfor_status_name(int status)` | `"OK"`、`"ALL_DOWN"` 等；回傳靜態字串。 |
-| `const char *emfor_last_error(void)` | 這個執行緒上一次失敗呼叫的訊息，在這個執行緒下一次呼叫 emfor 之前都有效。 |
-
-`emfor_status` 是 `EMFOR_OK`（0）、`EMFOR_UNAVAILABLE`（1）、
-`EMFOR_INCOMPATIBLE`（2）、`EMFOR_NOT_FOUND`（3）、`EMFOR_ALL_DOWN`（4）或
-`EMFOR_INVALID_ARGUMENT`（5：名稱或緩衝區是 `NULL`、字串不是 UTF-8，或緩衝區太小）。緩衝區用 `EMFOR_ADDR_MAX`（64）一定放得下。標頭檔另外還定義了 `EMFOR_MAJOR`、`EMFOR_MINOR` 和 `EMFOR_PATCH`。
-
-如果 `libemfor` 不在 dynamic linker 會找的目錄裡，請加上 `-Wl,-rpath,<libdir>`，或執行 `ldconfig`。
-
-## Go
-
-```go
-package main
-
-import (
-	"errors"
-	"fmt"
-	"os"
-
-	emfor "github.com/embark-systems/emfor/clients/go"
-)
-
-func main() {
-	addr, err := emfor.Lookup("web.svc.emfor", "") // "" 表示沒有 affinity key
-	var e *emfor.Error
-	switch {
-	case err == nil:
-		fmt.Println(addr)
-	case errors.As(err, &e) && e.Code == emfor.AllDown:
-		fmt.Fprintln(os.Stderr, "no healthy backend:", e.Message)
-		os.Exit(1)
-	default:
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-}
-```
-
-```sh
-$ go get github.com/embark-systems/emfor/clients/go@v0.8.0
-$ go run .
-```
-
-- `emfor.Lookup(name, affinityKey string) (string, error)`。
-- 失敗時回傳 `*emfor.Error`，裡面有 `Code`（`emfor.Unavailable`、`emfor.Incompatible`、`emfor.NotFound`、`emfor.AllDown`）和 `Message`。如果名稱或 key 含有 NUL 位元組，或不是有效的 UTF-8，回傳的是一般的 error。
-- 這個 package 用到 cgo 和 `pkg-config emfor`：需要 C 編譯器，不能用 `CGO_ENABLED=0` 建置。
-- 模組的 tag 是 `clients/go/v0.8.0`。測試這個範例時，`go.mod` 用一行 `replace` 指向本機的 checkout。
-
-## Python
-
-```python
-import sys
-import emfor
-
-try:
-    addr = emfor.lookup("web.svc.emfor")
-except emfor.AllDownError as e:
-    sys.exit(f"no healthy backend: {e.message}")
-except emfor.Error as e:
-    sys.exit(f"{e.code}: {e.message}")
-print(addr)
-```
-
-- `emfor.lookup(name, affinity_key=None)`。
-- 錯誤都是 `emfor.Error` 的子類別：`UnavailableError`、`IncompatibleError`、`NotFoundError`、`AllDownError`，每個都有 `.code` 和 `.message`。
-- 需要 Python 3.9 以上。這個 package 用 `ctypes`，不用編譯任何東西。
-- 多個執行緒可以同時用（呼叫期間會釋放 GIL），`os.fork()` 之後也能用。
-- 它從 `EMFOR_LIBRARY` 載入 `libemfor`；沒設這個變數時，就用名稱到標準目錄找。
-
-## Perl
-
-```perl
-use strict;
-use warnings;
-use Emfor;
-
-my $addr = eval { Emfor::lookup('web.svc.emfor') };
-if (my $err = $@) {
-    die $err unless ref $err;            # 無效的參數
-    die "no healthy backend\n" if $err->code eq 'ALL_DOWN';
-    die "$err\n";                        # "NOT_FOUND: ..."
-}
-print "$addr\n";
-```
-
-- `Emfor::lookup($name, $affinity_key)`；`undef` 或 `""` 表示沒有 key。
-- 失敗時會 die 一個 `Emfor::Error`：有 `code`、`message`，當字串用時是 `"CODE: message"`。參數含有 NUL 位元組時，die 的是一般字串，開頭是 `Emfor::lookup: invalid argument`。
-- 參數是字元字串，會以 UTF-8 傳下去。如果手上是位元組，要先解碼（`Encode::decode('UTF-8', $bytes)`），不然非 ASCII 的 affinity key 會選到和其他語言不一樣的 backend。
-- 建置：在 `clients/perl` 裡執行 `perl Makefile.PL && make -f Makefile.xs && make -f Makefile.xs install`。
-
-## PHP
-
-```php
-<?php
-try {
-    $addr = Emfor\lookup('web.svc.emfor');
-} catch (Emfor\LookupException $e) {
-    fwrite(STDERR, $e->getMessage() . "\n");   // "ALL_DOWN: ..."
-    exit(1);
-}
-echo $addr, "\n";
-```
-
-你跑的每個 PHP minor 版本（PHP 8.1 以上）都要各建置一次擴充模組。請先把原始碼複製一份再建置，因為 `phpize` 會寫出自己的 Makefile：
-
-```sh
-$ mkdir -p /tmp/emfor-php
-$ cp clients/php/config.m4 clients/php/emfor.c clients/php/emfor_arginfo.h /tmp/emfor-php/
-$ cd /tmp/emfor-php && phpize && ./configure --enable-emfor && make
-# make install
-```
-
-接著在 PHP 會載入的 ini 檔裡加上 `extension=emfor`（`php --ini` 會列出有哪些檔案）。
-
-- `Emfor\lookup(string $name, ?string $affinity_key = null): string`。
-- 失敗時丟出 `Emfor\LookupException`（是一種 `RuntimeException`）：`$e->errorCode` 是代碼名稱，`getCode()` 是 C 的狀態值，`getMessage()` 是 `"CODE: message"`。遇到 NUL 位元組或無效的 UTF-8，會丟出 `ValueError`。
-- `pcntl_fork()` 之後也能用，也可以和 `dba` 擴充模組的 `lmdb` handler 同時使用。
-- 用 PHP-FPM 時，每個 worker 行程都是各自獨立的 client。
-
-## Rust
-
-```text
-# 你的應用程式的 Cargo.toml
-[dependencies]
-emfor-client = { path = "clients/rust" }   # 來自同一個 emfor 發行版
-```
-
-```rust
-use std::process::ExitCode;
-
-fn main() -> ExitCode {
-    match emfor_client::lookup("web.svc.emfor", None) {
-        Ok(addr) => {
-            println!("{addr}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("{e}"); // "ALL_DOWN: ..." 之類
-            ExitCode::FAILURE
-        }
-    }
-}
-```
-
-- `emfor_client::lookup(name: &str, affinity_key: Option<&str>) -> Result<String, Error>`。
-- `Error` 有 `code`（`ErrorCode::Unavailable`、`Incompatible`、`NotFound`、`AllDown`）和訊息；用 `Display` 印出來是 `CODE: message`。
-- 這個 crate 自己就內含 bundled 的 LMDB，所以不需要 `libemfor`。
 
 ## 不用 client 函式庫
 

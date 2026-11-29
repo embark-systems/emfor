@@ -1,6 +1,6 @@
 # 10. DNS
 
-[手冊](README.md) · 上一章：[9. Client 函式庫](09-clients.md) · 下一章：[11. 聯防群組](11-peer-groups.md)
+[手冊](README.md) · 上一章：[9.6 Rust client](09-clients-rust.md) · 下一章：[11. 聯防群組](11-peer-groups.md)
 
 daemon 可以替自己的服務回答 DNS 查詢，這樣沒有 client 函式庫的程式（proxy、shell script、你改不了的程式）也能拿到健康的 backend。daemon 只回答自己的 zone，其他名稱一律不轉送：它是放在主機的 resolver 後面，不是拿來取代 resolver。
 

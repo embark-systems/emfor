@@ -19,6 +19,12 @@
 | 7 | [Plugin 與 emfor-check](07-plugins.md) | 要檢查資料庫、LDAP、DNS、RADIUS、SIP、Diameter、SMTP、AMQP、MongoDB、gRPC 或 QUIC，或想自己寫檢查 |
 | 8 | [如何選出 backend](08-choosing-a-backend.md) | 要挑 `balance` 方式，或使用備援、drain 與慢啟動 |
 | 9 | [Client 函式庫](09-clients.md) | 要從 Rust、C、Go、Python、Perl 或 PHP 查詢 backend |
+| 9.1 | [C client](09-clients-c.md) | 要在 C 裡用 `libemfor` |
+| 9.2 | [Go client](09-clients-go.md) | 要用 Go package |
+| 9.3 | [Perl client](09-clients-perl.md) | 要用 Perl 模組 |
+| 9.4 | [PHP client](09-clients-php.md) | 要用 PHP 擴充模組（含 PHP-FPM） |
+| 9.5 | [Python client](09-clients-python.md) | 要用 Python package |
+| 9.6 | [Rust client](09-clients-rust.md) | 要用 Rust crate |
 | 10 | [DNS](10-dns.md) | 要服務那些沒辦法用 client 函式庫的程式 |
 | 11 | [聯防群組](11-peer-groups.md) | 想讓同一個資料中心的主機分享檢查結果 |
 | 12 | [維運 emfor](12-operating.md) | 要用 `emfor status` 與 `emfor lookup`、reload、看 metrics 與 log、照顧 store |

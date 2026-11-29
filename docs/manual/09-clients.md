@@ -1,6 +1,6 @@
 # 9. Client libraries
 
-[Contents](README.md) · Previous: [8. How a backend is chosen](08-choosing-a-backend.md) · Next: [10. DNS](10-dns.md)
+[Contents](README.md) · Previous: [8. How a backend is chosen](08-choosing-a-backend.md) · Next: [9.1 C client](09-clients-c.md)
 
 A client library answers one question: "which `ip:port` should I connect to
 for this service, right now?" It reads the local store, picks a backend as
@@ -9,9 +9,53 @@ nothing over the network and does not retry, connect or pool connections:
 that stays in your application.
 
 Every client has one function, `lookup(service, affinity_key)`, and the same
-four errors. Every example below was built and run against a running emfor
-0.7.0 daemon in a Debian container; install the libraries as in
-[chapter 4](04-installing.md#client-libraries).
+four errors. This chapter describes what they share. Each language has a page
+of its own with the installation steps, complete programs and the messages you
+may meet:
+
+| Language | `libemfor` | The wrapper |
+| --- | --- | --- |
+| [C](09-clients-c.md) | needed | none: `libemfor` is the C client |
+| [Go](09-clients-go.md) | needed | `go get`, at the release's version |
+| [Perl](09-clients-perl.md) | needed | built from the release's sources |
+| [PHP](09-clients-php.md) 8.1 or later | needed | built from the release's sources |
+| [Python](09-clients-python.md) 3.9 or later | needed | `pip install`, from the release's tag |
+| [Rust](09-clients-rust.md) | not needed | a Cargo dependency on the release's tag |
+
+The programs on those pages were built and run against an emfor 0.8.0 daemon
+in a Debian 13 container on arm64, with `libemfor`, the daemon and the
+wrappers made from the `v0.8.0` tag. They have not been run on macOS, FreeBSD
+or amd64 for this manual.
+
+## The services in the examples
+
+To run the programs yourself, give the daemon these services (checked with
+`emfor check-config` of 0.8.0) and start a TCP server on each backend's
+address, for example `python3 -m http.server 8080 --bind 127.0.0.1`. Nothing
+listens on port 5999, so `db.svc.emfor` is down. `v6.svc.emfor` has an IPv6
+backend, and `cache.svc.emfor` is `sticky`: the same affinity key gets the same
+backend.
+
+```toml
+# /etc/emfor/emfor.toml
+[services."web.svc.emfor"]
+check = "tcp"
+backends = ["127.0.0.1:8080", "127.0.0.2:8080"]
+
+[services."v6.svc.emfor"]
+check = "tcp"
+backends = ["[::1]:8081"]
+
+[services."cache.svc.emfor"]
+check = "tcp"
+balance = "sticky"
+backends = ["127.0.0.1:8080", "127.0.0.2:8080", "127.0.0.3:8080"]
+
+[services."db.svc.emfor"]
+check = "tcp"
+on_all_down = "closed"
+backends = ["127.0.0.1:5999"]
+```
 
 ## What every client has in common
 
@@ -43,6 +87,22 @@ Printed, an error reads `CODE: message`. What to do with each:
 A stale store is not an error: `on_all_down` decides
 ([chapter 8](08-choosing-a-backend.md#tiers)).
 
+### Connecting and retrying
+
+The lookup gives an address; connecting to it is your application's job.
+
+- Look up again for every new connection. Do not keep the address.
+- Set a connect timeout. A backend can fail between two health checks.
+- When a connect fails, look up again and try a few times. `round-robin`
+  usually gives another backend. `failover`, and `sticky` with the same key,
+  give the same one until the health checks notice (about six seconds with the
+  settings of the [quick start](02-quick-start.md)).
+- A successful lookup does not promise a live backend: with
+  `on_all_down = "open"` (the default) a service whose backends are all down
+  still gets an answer.
+- When the lookup itself fails, trying again at once does not help: handle the
+  error as above.
+
 ### The environment
 
 Read at the first lookup of a process, and again in a child after `fork`:
@@ -68,6 +128,8 @@ application's user in the daemon's group:
 
 A user outside the group gets
 `UNAVAILABLE: cannot open store /var/lib/emfor/state.mdb: Permission denied`.
+A process that is already running does not get a new group: restart the
+application (or PHP-FPM) after `usermod`.
 See [chapter 12](12-operating.md#who-can-read-the-store).
 
 ### Threads, fork and a replaced store
@@ -116,208 +178,6 @@ threads up to about four; after that the shared reader lock of the store
 sets the pace. A `sticky` lookup costs one MD5 per unit of weight of every
 candidate. So: look up per request, not once at start-up. Caching the
 answer defeats the health checks.
-
-## C
-
-```c
-#include <emfor.h>
-#include <stdio.h>
-
-int main(int argc, char **argv)
-{
-    const char *service = argc > 1 ? argv[1] : "web.svc.emfor";
-    char addr[EMFOR_ADDR_MAX];
-
-    emfor_status st = emfor_lookup(service, NULL, addr, sizeof addr);
-    if (st != EMFOR_OK) {
-        fprintf(stderr, "%s: %s\n", emfor_status_name(st), emfor_last_error());
-        return 1;
-    }
-    printf("%s\n", addr);
-    return 0;
-}
-```
-
-```console
-$ cc app.c $(pkg-config --cflags --libs emfor) -o app
-$ ./app
-127.0.0.1:8080
-$ ./app nope.svc.emfor
-NOT_FOUND: no service named "nope.svc.emfor"
-```
-
-| Function | |
-| --- | --- |
-| `emfor_status emfor_lookup(const char *name, const char *affinity_key, char *out, uintptr_t out_len)` | Writes the address and a NUL to `out`. `affinity_key` may be `NULL`. On failure `out` is unchanged. |
-| `const char *emfor_status_name(int status)` | `"OK"`, `"ALL_DOWN"` and so on; static. |
-| `const char *emfor_last_error(void)` | The message of this thread's last failed call, valid until its next emfor call. |
-
-`emfor_status` is `EMFOR_OK` (0), `EMFOR_UNAVAILABLE` (1),
-`EMFOR_INCOMPATIBLE` (2), `EMFOR_NOT_FOUND` (3), `EMFOR_ALL_DOWN` (4) or
-`EMFOR_INVALID_ARGUMENT` (5: a `NULL` name or buffer, a string that is not
-UTF-8, or a buffer that is too small). `EMFOR_ADDR_MAX` (64) always fits.
-The header also defines `EMFOR_MAJOR`, `EMFOR_MINOR` and `EMFOR_PATCH`.
-
-If `libemfor` is not in a directory the dynamic linker searches, add
-`-Wl,-rpath,<libdir>` or run `ldconfig`.
-
-## Go
-
-```go
-package main
-
-import (
-	"errors"
-	"fmt"
-	"os"
-
-	emfor "github.com/embark-systems/emfor/clients/go"
-)
-
-func main() {
-	addr, err := emfor.Lookup("web.svc.emfor", "") // "" is no affinity key
-	var e *emfor.Error
-	switch {
-	case err == nil:
-		fmt.Println(addr)
-	case errors.As(err, &e) && e.Code == emfor.AllDown:
-		fmt.Fprintln(os.Stderr, "no healthy backend:", e.Message)
-		os.Exit(1)
-	default:
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-}
-```
-
-```sh
-$ go get github.com/embark-systems/emfor/clients/go@v0.8.0
-$ go run .
-```
-
-- `emfor.Lookup(name, affinityKey string) (string, error)`.
-- A failure is an `*emfor.Error` with `Code` (`emfor.Unavailable`,
-  `emfor.Incompatible`, `emfor.NotFound`, `emfor.AllDown`) and `Message`. A
-  name or key with a NUL byte, or not valid UTF-8, gives a plain error.
-- The package uses cgo and `pkg-config emfor`: it needs a C compiler and
-  cannot be built with `CGO_ENABLED=0`.
-- The module's tag is `clients/go/v0.8.0`. In the test, `go.mod` pointed at a
-  local checkout with a `replace` line.
-
-## Python
-
-```python
-import sys
-import emfor
-
-try:
-    addr = emfor.lookup("web.svc.emfor")
-except emfor.AllDownError as e:
-    sys.exit(f"no healthy backend: {e.message}")
-except emfor.Error as e:
-    sys.exit(f"{e.code}: {e.message}")
-print(addr)
-```
-
-- `emfor.lookup(name, affinity_key=None)`.
-- Errors are `emfor.Error` subclasses: `UnavailableError`,
-  `IncompatibleError`, `NotFoundError`, `AllDownError`, each with `.code`
-  and `.message`.
-- Python 3.9 or later. The package uses `ctypes`; nothing is compiled.
-- Safe from many threads (the GIL is released during the call) and after
-  `os.fork()`.
-- It loads `libemfor` from `EMFOR_LIBRARY`, or else by its name from the
-  standard directories.
-
-## Perl
-
-```perl
-use strict;
-use warnings;
-use Emfor;
-
-my $addr = eval { Emfor::lookup('web.svc.emfor') };
-if (my $err = $@) {
-    die $err unless ref $err;            # an invalid argument
-    die "no healthy backend\n" if $err->code eq 'ALL_DOWN';
-    die "$err\n";                        # "NOT_FOUND: ..."
-}
-print "$addr\n";
-```
-
-- `Emfor::lookup($name, $affinity_key)`; `undef` or `""` is no key.
-- A failure dies with an `Emfor::Error`: `code`, `message`, and
-  `"CODE: message"` as a string. A NUL byte in an argument dies with a plain
-  string starting `Emfor::lookup: invalid argument`.
-- Arguments are character strings, passed as UTF-8. Decode bytes first
-  (`Encode::decode('UTF-8', $bytes)`), or a non-ASCII affinity key picks a
-  different backend than other languages do.
-- Build: `perl Makefile.PL && make -f Makefile.xs && make -f Makefile.xs install`
-  in `clients/perl`.
-
-## PHP
-
-```php
-<?php
-try {
-    $addr = Emfor\lookup('web.svc.emfor');
-} catch (Emfor\LookupException $e) {
-    fwrite(STDERR, $e->getMessage() . "\n");   // "ALL_DOWN: ..."
-    exit(1);
-}
-echo $addr, "\n";
-```
-
-Build the extension for each PHP minor version you run (PHP 8.1 or later),
-from a copy of the sources, since `phpize` writes its own Makefile:
-
-```sh
-$ mkdir -p /tmp/emfor-php
-$ cp clients/php/config.m4 clients/php/emfor.c clients/php/emfor_arginfo.h /tmp/emfor-php/
-$ cd /tmp/emfor-php && phpize && ./configure --enable-emfor && make
-# make install
-```
-
-Then add `extension=emfor` to an ini file PHP loads (`php --ini` lists them).
-
-- `Emfor\lookup(string $name, ?string $affinity_key = null): string`.
-- A failure throws `Emfor\LookupException` (a `RuntimeException`):
-  `$e->errorCode` is the code name, `getCode()` the C status value,
-  `getMessage()` `"CODE: message"`. A NUL byte or invalid UTF-8 throws
-  `ValueError`.
-- Works after `pcntl_fork()` and next to the `dba` extension's `lmdb`
-  handler.
-- With PHP-FPM, every worker process is a separate client.
-
-## Rust
-
-```text
-# Cargo.toml of your application
-[dependencies]
-emfor-client = { path = "clients/rust" }   # from the same emfor release
-```
-
-```rust
-use std::process::ExitCode;
-
-fn main() -> ExitCode {
-    match emfor_client::lookup("web.svc.emfor", None) {
-        Ok(addr) => {
-            println!("{addr}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("{e}"); // "ALL_DOWN: ..." and the like
-            ExitCode::FAILURE
-        }
-    }
-}
-```
-
-- `emfor_client::lookup(name: &str, affinity_key: Option<&str>) -> Result<String, Error>`.
-- `Error` has `code` (`ErrorCode::Unavailable`, `Incompatible`, `NotFound`,
-  `AllDown`) and a message; `Display` gives `CODE: message`.
-- The crate contains the bundled LMDB itself, so no `libemfor` is needed.
 
 ## Without a client library
 

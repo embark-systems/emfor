@@ -316,7 +316,7 @@ $ cd clients/rust
 # cargo cinstall --release --features capi --prefix /usr/local
 ```
 
-This installs `libemfor.so` (with the soname `libemfor.so.0.7` for 0.7.x),
+This installs `libemfor.so` (with the soname `libemfor.so.0.8` for 0.8.x),
 `libemfor.a`, the header `emfor.h` and `emfor.pc` for `pkg-config`.
 
 | Language | Install |
@@ -326,9 +326,10 @@ This installs `libemfor.so` (with the soname `libemfor.so.0.7` for 0.7.x),
 | Go | `libemfor`, then `go get github.com/embark-systems/emfor/clients/go@v0.8.0`. Needs cgo and `pkg-config emfor`. |
 | Python | `libemfor`, then `pip install clients/python` (Python 3.9 or later; it uses `ctypes`). Set `EMFOR_LIBRARY` to the library's path if it is outside the standard directories. |
 | Perl | `libemfor`, then in `clients/perl`: `perl Makefile.PL && make -f Makefile.xs && make -f Makefile.xs install`. |
-| PHP | `libemfor`, then build the extension with `phpize` from a copy of `clients/php` (see [chapter 9](09-clients.md#php)) and enable `extension=emfor`. PHP 8.1 or later. |
+| PHP | `libemfor`, then build the extension with `phpize` from a copy of `clients/php` (see the [PHP client](09-clients-php.md)) and enable `extension=emfor`. PHP 8.1 or later. |
 
 Prefer the shared library: it exports only `emfor_*` symbols, so its LMDB
 cannot clash with another LMDB in the same process.
 
-[Chapter 9](09-clients.md) shows how to use each one.
+[Chapter 9](09-clients.md) shows how to use each one, with a page for every
+language.

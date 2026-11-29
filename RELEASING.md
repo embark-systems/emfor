@@ -27,7 +27,7 @@ Change the current version to `X.Y.Z` in each of these:
 | `clients/perl/lib/Emfor.pm` | `our $VERSION` |
 | `clients/php/emfor.c` | `PHP_EMFOR_VERSION` |
 | `clients/go/README.md` | the `go get ...@vX.Y.Z` line |
-| `docs/manual/04-installing.md`, `docs/manual/09-clients.md` and the same two files in `docs/manual.zh_TW/` | the `go get ...@vX.Y.Z` line |
+| `docs/manual/04-installing.md`, `docs/manual/09-clients*.md` and the same files in `docs/manual.zh_TW/` | every `vX.Y.Z` tag in an install command (`go get`, `git clone --branch`, `pip install`, the Cargo `tag`); on the client pages also the release they describe, the `libemfor.so.X.Y` name and, on the Rust page, the `lmdb-master-sys` version of `Cargo.lock` |
 | `docs/compatibility.md` | the `libemfor.so.X.Y` example |
 | `packages/freebsd/Makefile` | `DISTVERSION` |
 
