@@ -7,7 +7,7 @@ of a service. The [emfor](01-what-emfor-is.md) daemon on the same host checks
 the backends and writes the results to a local store; a lookup only reads that
 store, so it sends nothing over the network.
 
-This page describes emfor 0.8.0. What all clients share (errors, environment,
+This page describes emfor 0.8.1. What all clients share (errors, environment,
 permissions, threads and `fork`) is in
 [chapter 9](09-clients.md#what-every-client-has-in-common).
 
@@ -25,7 +25,7 @@ Depend on the release's tag:
 ```text
 # Cargo.toml of your application
 [dependencies]
-emfor-client = { git = "https://github.com/embark-systems/emfor", tag = "v0.8.0" }
+emfor-client = { git = "https://github.com/embark-systems/emfor", tag = "v0.8.1" }
 ```
 
 A path to a checkout of the same tag works too:
@@ -33,7 +33,7 @@ A path to a checkout of the same tag works too:
 
 Your application's `Cargo.lock` chooses the version of `lmdb-master-sys`, the
 crate that holds LMDB. The client and the daemon must have the same LMDB, so
-keep it at the daemon's version, which is 0.2.6 for emfor 0.8.0:
+keep it at the daemon's version, which is 0.2.6 for emfor 0.8.1:
 
 ```sh
 $ cargo update -p lmdb-master-sys --precise 0.2.6

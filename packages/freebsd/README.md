@@ -72,6 +72,7 @@ and the build stops at `no matching package named ...`.
 | `${PREFIX}/etc/emfor/emfor.toml.sample` | `examples/emfor.toml` with `[store] path = "/var/db/emfor/state.mdb"`; copied to `emfor.toml` on first install. |
 | `${PREFIX}/etc/emfor/conf.d` | An empty directory (root:wheel, 0755) for `include_dir`; the sample config leaves `include_dir` commented out. Files in it must not be writable by group or others. |
 | `/var/db/emfor` | The store's directory, owned by `emfor`. |
+| `${PREFIX}/share/emfor/THIRD-PARTY` | The license notices of the crates linked into the two programs and of the C code they bundle, written at build time by [tools/third-party-notices.py](../../tools/third-party-notices.py) (the port needs Python to build). |
 
 The store is in `/var/db/emfor`, where FreeBSD keeps daemon state, not
 in `/var/lib/emfor`, the default of the daemon and of every client. The
@@ -112,3 +113,13 @@ it from source):
 
 `make test` runs the whole workspace's tests, some of which start daemons
 on loopback ports; they are not needed to build the package.
+
+For 0.8.1, the port was built again in a clean chroot of the
+15.1-RELEASE base (arm64), with `rust`, `cmake-core`, `pkgconf` and
+`python312` from the `latest` packages and a tarball of the source made
+before the release: `make makesum`, then, with no `resolv.conf`, `stage`,
+`check-plist`, `stage-qa` and `package`. The package holds
+`share/emfor/THIRD-PARTY`, has no run dependencies, and its
+`emfor --version` runs. The toolchain's `COPYRIGHT-library.html` was
+removed first: writing the notices does not need it. The package was not
+installed with `pkg` or started as a service there.

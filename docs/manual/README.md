@@ -4,7 +4,7 @@
 
 This manual is for people who have never used emfor: the administrator who
 installs and runs it, and the developer whose application asks it which
-backend to connect to. It describes **emfor 0.8.0**.
+backend to connect to. It describes **emfor 0.8.1**.
 
 Start with chapter 1 to see whether emfor fits your problem, then do the
 quick start in chapter 2. It takes about ten minutes on one Linux host.
@@ -59,7 +59,7 @@ Every complete TOML example in this manual was checked with
 `emfor check-config` of 0.7.0 in a Debian 13 container. The command output
 shown was produced by emfor 0.7.0 in such a container, except where the text
 says otherwise; what 0.8.0 added says what it was run with, and the output of
-`emfor --version` is the one of 0.8.0. Some statements come from emfor's own test suite (for example
+`emfor --version` is the one of 0.8.1. Some statements come from emfor's own test suite (for example
 the nginx and HAProxy recipes) and say so. Where something has not been run
 (macOS, FreeBSD on amd64, real hardware, real database servers), the text says
 so where it matters.

@@ -4,7 +4,7 @@
 
 Go 程式用 `github.com/embark-systems/emfor/clients/go` 這個 package 查某個服務現在有哪個健康的 backend。同一台主機上的 [emfor](01-what-emfor-is.md) daemon 負責檢查 backend，把結果寫進本機的 store；查詢只讀這個 store，不會往網路送任何東西。
 
-本頁以 emfor 0.8.0 為準。所有 client 共通的部分（錯誤、環境變數、權限、執行緒與 `fork`）請看[第 9 章](09-clients.md#所有-client-的共通之處)。
+本頁以 emfor 0.8.1 為準。所有 client 共通的部分（錯誤、環境變數、權限、執行緒與 `fork`）請看[第 9 章](09-clients.md#所有-client-的共通之處)。
 
 ## 需要什麼
 
@@ -17,7 +17,7 @@ Go 程式用 `github.com/embark-systems/emfor/clients/go` 這個 package 查某�
 先裝 `libemfor`（需要 Rust 1.85 以上、[cargo-c](https://github.com/lu-zero/cargo-c) 和 C 編譯器）：
 
 ```sh
-$ git clone --depth 1 --branch v0.8.0 https://github.com/embark-systems/emfor.git
+$ git clone --depth 1 --branch v0.8.1 https://github.com/embark-systems/emfor.git
 $ cargo install cargo-c
 $ cd emfor/clients/rust
 # cargo cinstall --release --features capi --prefix /usr/local
@@ -27,7 +27,7 @@ $ cd emfor/clients/rust
 再到你的 module 裡，抓同一個版本的 package：
 
 ```sh
-$ go get github.com/embark-systems/emfor/clients/go@v0.8.0
+$ go get github.com/embark-systems/emfor/clients/go@v0.8.1
 ```
 
 ## 查一個 backend
@@ -155,7 +155,7 @@ connected to [::1]:8081
 
 | 訊息 | 怎麼辦 |
 | --- | --- |
-| `build constraints exclude all Go files in .../emfor/clients/go@v0.8.0` | cgo 沒開。用 `CGO_ENABLED=1` 加上 C 編譯器建置。一定不能開 cgo 的程式，可以改用 [DNS](10-dns.md)。 |
+| `build constraints exclude all Go files in .../emfor/clients/go@v0.8.1` | cgo 沒開。用 `CGO_ENABLED=1` 加上 C 編譯器建置。一定不能開 cgo 的程式，可以改用 [DNS](10-dns.md)。 |
 | `Package emfor was not found in the pkg-config search path.` | 安裝 `libemfor`，或把 `PKG_CONFIG_PATH` 設成 `emfor.pc` 所在的目錄。 |
 | `error while loading shared libraries: libemfor.so.0.8: cannot open shared object file` | 執行程式的主機也要裝 `libemfor`，裝完執行 `ldconfig`。升到另一個 minor 版本後檔名會改變：用 `go get` 抓新版本，再重新建置。 |
 | `UNAVAILABLE: store /var/lib/emfor/state.mdb does not exist; is the emfor daemon running?` | 啟動 daemon，或把 [`EMFOR_STORE`](09-clients.md#環境) 指到 store 實際的位置。 |

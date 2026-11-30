@@ -7,7 +7,7 @@ The [emfor](01-what-emfor-is.md) daemon on the same host checks the backends
 and writes the results to a local store; a lookup only reads that store, so it
 sends nothing over the network.
 
-This page describes emfor 0.8.0. What all clients share (errors, environment,
+This page describes emfor 0.8.1. What all clients share (errors, environment,
 permissions, threads and `fork`) is in
 [chapter 9](09-clients.md#what-every-client-has-in-common).
 
@@ -22,7 +22,7 @@ permissions, threads and `fork`) is in
 ## Install
 
 ```sh
-$ git clone --depth 1 --branch v0.8.0 https://github.com/embark-systems/emfor.git
+$ git clone --depth 1 --branch v0.8.1 https://github.com/embark-systems/emfor.git
 $ cargo install cargo-c
 $ cd emfor/clients/rust
 # cargo cinstall --release --features capi --prefix /usr/local

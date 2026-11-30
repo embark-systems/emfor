@@ -34,7 +34,7 @@ Check that it runs:
 
 ```console
 $ emfor --version
-emfor 0.8.0
+emfor 0.8.1
 ```
 
 ## Step 2: start two backends

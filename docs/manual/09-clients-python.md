@@ -7,7 +7,7 @@ a service. The [emfor](01-what-emfor-is.md) daemon on the same host checks the
 backends and writes the results to a local store; a lookup only reads that
 store, so it sends nothing over the network.
 
-This page describes emfor 0.8.0. What all clients share (errors, environment,
+This page describes emfor 0.8.1. What all clients share (errors, environment,
 permissions, threads and `fork`) is in
 [chapter 9](09-clients.md#what-every-client-has-in-common).
 
@@ -24,7 +24,7 @@ First `libemfor` (it needs Rust 1.85 or later,
 [cargo-c](https://github.com/lu-zero/cargo-c) and a C compiler):
 
 ```sh
-$ git clone --depth 1 --branch v0.8.0 https://github.com/embark-systems/emfor.git
+$ git clone --depth 1 --branch v0.8.1 https://github.com/embark-systems/emfor.git
 $ cargo install cargo-c
 $ cd emfor/clients/rust
 # cargo cinstall --release --features capi --prefix /usr/local
@@ -36,7 +36,7 @@ tag (this needs `git`, and `python3-venv` on Debian):
 
 ```sh
 $ python3 -m venv .venv
-$ .venv/bin/pip install "git+https://github.com/embark-systems/emfor@v0.8.0#subdirectory=clients/python"
+$ .venv/bin/pip install "git+https://github.com/embark-systems/emfor@v0.8.1#subdirectory=clients/python"
 ```
 
 From the checkout above, `pip install` of its `clients/python` directory does

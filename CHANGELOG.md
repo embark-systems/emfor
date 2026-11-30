@@ -1,46 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 — 2026-11-30
 
-- **Packages of the client library.** `packages/build.sh` also builds
-  `libemfor` as a deb and an rpm for running (`libemfor0.8`, `libemfor`) and
-  for building against (`libemfor-dev`, `libemfor-devel`), with their own
-  license notices (`tools/third-party-notices.py --library`).
-  `tools/libemfor-package-test.sh` tests them in Debian 11 and Rocky Linux 9
-  containers; it passed on arm64 and x86-64. The builder image takes cargo-c
-  and rpm now, and takes Debian's packages from the main archive only: the
-  security updates of Debian 11, which is past its support, could no longer be
-  fetched.
+**Breaking: none.**
 
-- **The deb has a test on a host, and the x86-64 packages a workflow.** New
-  `tools/deb-host-test.sh` installs the deb on a Debian or Ubuntu machine with
-  systemd (and purges it again: a test machine only) and checks install,
-  reload, restart, a killed daemon, `dpkg -V`, removal, purge, and with the
-  previous deb an upgrade and a downgrade. It passed on Ubuntu 24.04 arm64
-  with 0.8.0, upgrading from 0.7.1. The new Packages workflow, started by hand,
-  builds the packages on x86-64 and runs it, `tools/rpm-release-test.sh` and
-  `tools/libemfor-package-test.sh` there (RELEASING.md). All passed on
-  2026-11-30; the upgrades were between two builds that both carry 0.8.0-1.
+**Upgrading.**
 
-- **A recipe for anycast with ExaBGP.** `examples/exabgp/emfor-exabgp.sh` runs
-  under ExaBGP and announces an address with BGP only while an emfor service of
-  the host is healthy (chapter 14, "Anycast with ExaBGP", with the settings
-  ExaBGP needs and what was measured). `tests/exabgp/run.sh` tests it, also in
-  the weekly Integrations workflow.
+- Upgrade the daemon, `libemfor` and the client wrappers together, as for every
+  release. The library is still `libemfor.so.0.8`. Apart from tests and the
+  version number, nothing but the dependencies changed in the code of the
+  daemon, `emfor-check`, `libemfor` and the clients: the config, the store and
+  the other stable interfaces are those of 0.8.0.
+- A copy you made of `examples/systemd/emfor.service` or of the scripts in
+  `examples/deploy/` does not change by itself: copy the new one.
 
-- **The deb and rpm carry the third-party license notices.** The two programs
-  contain many crates and the C code that some of them bundle (LMDB, AWS-LC),
-  and their licenses ask for notices to come with a binary. Before, the
-  packages held only emfor's own license. `tools/third-party-notices.py`, which
-  `packages/build.sh` runs, writes `THIRD-PARTY` (every linked crate with its
-  license, copyright and notice files) and `COPYRIGHT-rust-std.html` (the Rust
-  standard library). The deb installs them in `/usr/share/doc/emfor/`, the rpm
-  in `/usr/share/licenses/emfor/`. Making a package with `cargo deb` or
-  `cargo generate-rpm` by hand now needs the script run first. With
-  `--no-rust-std` the script writes `THIRD-PARTY` alone, for a package that
-  leaves the standard library's notices to the toolchain's own package (meant
-  for the FreeBSD port: the `COPYRIGHT-library.html` of the rust package there
-  lists none of the standard library's dependencies).
+### Fixes
 
 - **hickory 0.26.4 (GHSA-jwf5-j4q9-4jj8, severity low).** Before reading a DNS
   message, hickory up to 0.26.3 reserves room for as many questions as the
@@ -48,11 +22,11 @@
   and in the same way hickory-server for the requests it receives. So the
   daemon's DNS server (`[dns]`) does it for requests over UDP and TCP (over UDP
   before its rate limit applies), and emfor-check's `dns` check for the answers
-  of the backend it checks. 0.26.4 caps the room it reserves. 0.8.0 is built
-  with 0.26.3; `Cargo.lock` and the FreeBSD port's crate list now take 0.26.4,
-  and the crates require at least that version. Until you run a build with it,
-  use a firewall to limit who can reach a `[dns]` listener that is not on
-  loopback.
+  of the backend it checks. 0.26.4 caps the room it reserves. 0.8.1 is built
+  with it: `Cargo.lock` and the FreeBSD port's crate list take 0.26.4, and the
+  crates require at least that version. 0.8.0 is built with 0.26.3; while you
+  run it, use a firewall to limit who can reach a `[dns]` listener that is not
+  on loopback.
 
 - **`systemctl reload` no longer needs `/bin/kill`.** On a Debian system
   without the `procps` package the reload of the deb's unit failed
@@ -87,6 +61,70 @@
   list applied by the reload, a failed reload tried again by the next run, a
   pending reload held back while `check-config` refuses the config, and the new
   default with a stand-in `service` command.
+
+### Packages, recipes and documentation
+
+- **The deb and rpm carry the third-party license notices.** The two programs
+  contain many crates and the C code that some of them bundle (LMDB, AWS-LC),
+  and their licenses ask for notices to come with a binary. Before, the
+  packages held only emfor's own license. `tools/third-party-notices.py`, which
+  `packages/build.sh` runs, writes `THIRD-PARTY` (every linked crate with its
+  license, copyright and notice files) and `COPYRIGHT-rust-std.html` (the Rust
+  standard library). The deb installs them in `/usr/share/doc/emfor/`, the rpm
+  in `/usr/share/licenses/emfor/`. Making a package with `cargo deb` or
+  `cargo generate-rpm` by hand now needs the script run first. With
+  `--no-rust-std` the script writes `THIRD-PARTY` alone, for a package that
+  leaves the standard library's notices to the toolchain's own package. The
+  FreeBSD port in `packages/freebsd/` does so and installs the file in
+  `share/emfor/` (the `COPYRIGHT-library.html` of the rust package there lists
+  none of the standard library's dependencies).
+
+- **Packages of the client library.** `packages/build.sh` also builds
+  `libemfor` as a deb and an rpm for running (`libemfor0.8`, `libemfor`) and
+  for building against (`libemfor-dev`, `libemfor-devel`), with their own
+  license notices (`tools/third-party-notices.py --library`).
+  `tools/libemfor-package-test.sh` tests them in Debian 11 and Rocky Linux 9
+  containers; it passed on arm64 and x86-64. The builder image takes cargo-c
+  and rpm now, and takes Debian's packages from the main archive only: the
+  security updates of Debian 11, which is past its support, could no longer be
+  fetched.
+
+- **The deb has a test on a host, and the x86-64 packages a workflow.** New
+  `tools/deb-host-test.sh` installs the deb on a Debian or Ubuntu machine with
+  systemd (and purges it again: a test machine only) and checks install,
+  reload, restart, a killed daemon, `dpkg -V`, removal, purge, and with the
+  previous deb an upgrade and a downgrade. It passed on Ubuntu 24.04 arm64
+  with 0.8.0, upgrading from 0.7.1. The new Packages workflow, started by hand,
+  builds the packages on x86-64 and runs it, `tools/rpm-release-test.sh` and
+  `tools/libemfor-package-test.sh` there (RELEASING.md). All passed on
+  2026-11-30; the upgrades were between two builds that both carry 0.8.0-1.
+
+- **A recipe for anycast with ExaBGP.** `examples/exabgp/emfor-exabgp.sh` runs
+  under ExaBGP and announces an address with BGP only while an emfor service of
+  the host is healthy (chapter 14, "Anycast with ExaBGP", with the settings
+  ExaBGP needs and what was measured). `tests/exabgp/run.sh` tests it, also in
+  the weekly Integrations workflow.
+
+- **Manual.** Each client language has a page of its own, with the
+  installation, a lookup and a connect program, the API and the common
+  messages ([chapter 9](docs/manual/09-clients.md)). Chapter 12 says to check
+  the group of the store files and what a `chgrp` did across restarts on
+  FreeBSD and Linux. [docs/performance.md](docs/performance.md) has the CPU
+  cost of health checks, measured on FreeBSD.
+
+- **Other dependency updates:** `bytes` 1.12.2, `clap` 4.6.10, `h2` 0.4.21,
+  `sha2` 0.11.2, `toml` 1.2.3 and `zeroize` 1.9.2, and through hickory-server
+  `prefix-trie` 0.10.2 (was 0.8.4).
+
+### Known limits
+
+- Unchanged from 0.8.0, which kept those of 0.7.0, but for what they say about
+  the packages: the deb and rpm have since been tested under systemd
+  ([packages/README.md](packages/README.md)) and the FreeBSD port is in the
+  ports tree. The deb and rpm are still not signed and not in an apt or dnf
+  repository.
+- The packages are built in a Debian 11 image. Debian 11 is past its support,
+  and the image no longer fetches its security updates.
 
 ## 0.8.0 — 2026-11-25
 

@@ -7,7 +7,7 @@ address of a healthy backend of a service. The [emfor](01-what-emfor-is.md)
 daemon on the same host checks the backends and writes the results to a local
 store; a lookup only reads that store, so it sends nothing over the network.
 
-This page describes emfor 0.8.0. What all clients share (errors, environment,
+This page describes emfor 0.8.1. What all clients share (errors, environment,
 permissions, threads and `fork`) is in
 [chapter 9](09-clients.md#what-every-client-has-in-common).
 
@@ -25,7 +25,7 @@ First `libemfor` (it needs Rust 1.85 or later,
 [cargo-c](https://github.com/lu-zero/cargo-c) and a C compiler):
 
 ```sh
-$ git clone --depth 1 --branch v0.8.0 https://github.com/embark-systems/emfor.git
+$ git clone --depth 1 --branch v0.8.1 https://github.com/embark-systems/emfor.git
 $ cargo install cargo-c
 $ cd emfor/clients/rust
 # cargo cinstall --release --features capi --prefix /usr/local
@@ -35,7 +35,7 @@ $ cd emfor/clients/rust
 Then, in your module, the package at the same version:
 
 ```sh
-$ go get github.com/embark-systems/emfor/clients/go@v0.8.0
+$ go get github.com/embark-systems/emfor/clients/go@v0.8.1
 ```
 
 ## Look up a backend
@@ -169,7 +169,7 @@ an `*emfor.Error`.
 
 | Message | What to do |
 | --- | --- |
-| `build constraints exclude all Go files in .../emfor/clients/go@v0.8.0` | cgo is off. Build with `CGO_ENABLED=1` and a C compiler. A program that must be built without cgo can use [DNS](10-dns.md). |
+| `build constraints exclude all Go files in .../emfor/clients/go@v0.8.1` | cgo is off. Build with `CGO_ENABLED=1` and a C compiler. A program that must be built without cgo can use [DNS](10-dns.md). |
 | `Package emfor was not found in the pkg-config search path.` | Install `libemfor`, or set `PKG_CONFIG_PATH` to the directory of `emfor.pc`. |
 | `error while loading shared libraries: libemfor.so.0.8: cannot open shared object file` | The host that runs the program needs `libemfor` too; run `ldconfig` after installing it. After an upgrade to another minor release the name changes: run `go get` for the new version and build again. |
 | `UNAVAILABLE: store /var/lib/emfor/state.mdb does not exist; is the emfor daemon running?` | Start the daemon, or set [`EMFOR_STORE`](09-clients.md#the-environment) to where its store is. |

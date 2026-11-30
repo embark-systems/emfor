@@ -2,7 +2,7 @@
 
 ![emfor 標誌](../logo/emfor-wordmark.svg)
 
-這份手冊寫給從來沒用過 emfor 的人：一種是負責安裝、執行 emfor 的管理員，另一種是開發者，他們的應用程式要問 emfor 該連哪個 backend。本手冊的內容以 **emfor 0.8.0** 為準。
+這份手冊寫給從來沒用過 emfor 的人：一種是負責安裝、執行 emfor 的管理員，另一種是開發者，他們的應用程式要問 emfor 該連哪個 backend。本手冊的內容以 **emfor 0.8.1** 為準。
 
 先讀第 1 章，看看 emfor 適不適合解決你的問題，再照第 2 章的快速上手做一遍。在一台 Linux 主機上大約十分鐘就能做完。之後需要哪一章再讀哪一章。第 18 章用一張表列出所有設定 key。
 
@@ -45,6 +45,6 @@
 
 ## 本手冊中「測試過」的意思
 
-本手冊裡每個完整的 TOML 範例，都在 Debian 13 container 裡用 0.7.0 的 `emfor check-config` 檢查過。書中的指令輸出也是 emfor 0.7.0 在這種 container 裡產生的，內文另有說明的除外；0.8.0 新增的部分會說明用什麼跑過，`emfor --version` 的輸出則是 0.8.0 的。有些說法來自 emfor 自己的測試（例如 nginx 與 HAProxy 的做法），內文會註明。沒有實際跑過的東西（macOS、amd64 上的 FreeBSD、實體硬體、真正的資料庫伺服器），內文會在重要的地方說明。
+本手冊裡每個完整的 TOML 範例，都在 Debian 13 container 裡用 0.7.0 的 `emfor check-config` 檢查過。書中的指令輸出也是 emfor 0.7.0 在這種 container 裡產生的，內文另有說明的除外；0.8.0 新增的部分會說明用什麼跑過，`emfor --version` 的輸出則是 0.8.1 的。有些說法來自 emfor 自己的測試（例如 nginx 與 HAProxy 的做法），內文會註明。沒有實際跑過的東西（macOS、amd64 上的 FreeBSD、實體硬體、真正的資料庫伺服器），內文會在重要的地方說明。
 
 repository 裡有更詳細的參考文件，相關的地方會附上連結：daemon、DNS 與 plugin 的細節在 [docs/deploy/](../deploy/)，plugin 協定在 [docs/plugins/protocol-v1.md](../plugins/protocol-v1.md)，各 client 的 README 在 [clients/](../../clients/) 底下。

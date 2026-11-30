@@ -4,7 +4,7 @@
 
 C 程式用 `libemfor` 查某個服務現在有哪個健康的 backend。同一台主機上的 [emfor](01-what-emfor-is.md) daemon 負責檢查 backend，把結果寫進本機的 store；查詢只讀這個 store，不會往網路送任何東西。
 
-本頁以 emfor 0.8.0 為準。所有 client 共通的部分（錯誤、環境變數、權限、執行緒與 `fork`）請看[第 9 章](09-clients.md#所有-client-的共通之處)。
+本頁以 emfor 0.8.1 為準。所有 client 共通的部分（錯誤、環境變數、權限、執行緒與 `fork`）請看[第 9 章](09-clients.md#所有-client-的共通之處)。
 
 ## 需要什麼
 
@@ -15,7 +15,7 @@ C 程式用 `libemfor` 查某個服務現在有哪個健康的 backend。同一�
 ## 安裝
 
 ```sh
-$ git clone --depth 1 --branch v0.8.0 https://github.com/embark-systems/emfor.git
+$ git clone --depth 1 --branch v0.8.1 https://github.com/embark-systems/emfor.git
 $ cargo install cargo-c
 $ cd emfor/clients/rust
 # cargo cinstall --release --features capi --prefix /usr/local

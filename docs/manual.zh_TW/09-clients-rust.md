@@ -4,7 +4,7 @@
 
 Rust 程式用 `emfor-client` crate 查某個服務現在有哪個健康的 backend。同一台主機上的 [emfor](01-what-emfor-is.md) daemon 負責檢查 backend，把結果寫進本機的 store；查詢只讀這個 store，不會往網路送任何東西。
 
-本頁以 emfor 0.8.0 為準。所有 client 共通的部分（錯誤、環境變數、權限、執行緒與 `fork`）請看[第 9 章](09-clients.md#所有-client-的共通之處)。
+本頁以 emfor 0.8.1 為準。所有 client 共通的部分（錯誤、環境變數、權限、執行緒與 `fork`）請看[第 9 章](09-clients.md#所有-client-的共通之處)。
 
 ## 需要什麼
 
@@ -18,12 +18,12 @@ Rust 程式用 `emfor-client` crate 查某個服務現在有哪個健康的 back
 ```text
 # 你的應用程式的 Cargo.toml
 [dependencies]
-emfor-client = { git = "https://github.com/embark-systems/emfor", tag = "v0.8.0" }
+emfor-client = { git = "https://github.com/embark-systems/emfor", tag = "v0.8.1" }
 ```
 
 用路徑指到同一個 tag 的原始碼也可以：`emfor-client = { path = "emfor/clients/rust" }`。
 
-`lmdb-master-sys` 是裝著 LMDB 的 crate，它用哪個版本，由你的應用程式的 `Cargo.lock` 決定。client 和 daemon 必須用同一份 LMDB，所以版本要跟 daemon 一樣；emfor 0.8.0 用的是 0.2.6：
+`lmdb-master-sys` 是裝著 LMDB 的 crate，它用哪個版本，由你的應用程式的 `Cargo.lock` 決定。client 和 daemon 必須用同一份 LMDB，所以版本要跟 daemon 一樣；emfor 0.8.1 用的是 0.2.6：
 
 ```sh
 $ cargo update -p lmdb-master-sys --precise 0.2.6
