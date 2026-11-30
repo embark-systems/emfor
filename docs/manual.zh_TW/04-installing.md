@@ -15,7 +15,15 @@ daemon 和每個 client 函式庫都要裝**同一個 emfor 發行版**，升級
 
 ## 套件：deb 與 rpm
 
-repository 可以建出 deb 與 rpm。這些套件**沒有發布**到任何地方，也**沒有簽章**，你要自己在 Docker 裡建：
+從 0.8.1 起，[GitHub release](https://github.com/embark-systems/emfor/releases) 附上 emfor 和 [`libemfor`](#client-函式庫) 的 deb 與 rpm（x86-64 和 arm64），以及一個 `SHA256SUMS`。這些套件**沒有簽章**，也不在 apt 或 dnf 套件庫裡。把需要的套件和 `SHA256SUMS` 下載到同一個目錄，這樣核對：
+
+```sh
+$ sha256sum -c SHA256SUMS --ignore-missing
+```
+
+核對通過表示檔案下載完整、內容沒有變，但看不出是誰做的。
+
+也可以自己在 Docker 裡建：
 
 ```sh
 $ packages/build.sh                         # 建這台機器的架構
@@ -63,7 +71,7 @@ $ PLATFORM=linux/amd64 packages/build.sh    # 建其他架構（要模擬時很�
 
 daemon 跑起來之後，除了它要檢查的位址，不需要任何網路：backend 是 IP 位址，沒有更新檢查、沒有 telemetry，`http` 檢查也不走 proxy。難的是安裝，不是執行。
 
-- **在有網路的地方建置，在沒網路的地方安裝。** 在連得上網的機器用 `packages/build.sh` 建出 deb 或 rpm（[上面](#套件deb-與-rpm)），把檔案複製過去，用 `dpkg -i` 或 `rpm -i` 安裝。複製後請用 `sha256sum` 對照建置時記下的值；套件沒有簽章。
+- **在有網路的地方取得套件，在沒網路的地方安裝。** 在連得上網的機器從 release 下載 deb 或 rpm，或用 `packages/build.sh` 建（[上面](#套件deb-與-rpm)），把檔案複製過去，用 `dpkg -i` 或 `rpm -i` 安裝。複製後請用 `sha256sum` 對照 release 的 `SHA256SUMS` 或建置時記下的值；套件沒有簽章。
 - **兩種套件都依賴 `ca-certificates`。** 請從你內部的 mirror 取得。伺服器的憑證如果是私有 CA 簽的，請在檢查裡用 `ca_file` 指到那個 CA，不必裝進整個系統（[第 6 章](06-health-checks.md)）。
 - **沒有網路時從原始碼建置**就是一般的 cargo：在連網的機器跑 `cargo vendor`，把目錄和 `Cargo.lock` 複製過去，用 `--locked --offline` 建置。專案還沒有提供 vendored 的原始碼樹、材料清單（SBOM）或簽章的發行版，這份離線建置也沒有為這份手冊實際跑過。
 - **文件：** 套件會把這份手冊裝在 `/usr/share/doc/emfor/manual/`，所以主機上就有。
@@ -228,7 +236,7 @@ module [nix/module.nix](../../nix/module.nix) 會用 Nix 的設定寫出 `emfor.
 
 每個 client 都透過 `libemfor` 讀 store。`libemfor` 用 [cargo-c](https://github.com/lu-zero/cargo-c) 從 [clients/rust](../../clients/rust/README.md) 建出來，內含 emfor 自己的 LMDB build；系統的 liblmdb 讀不了 store。
 
-`packages/build.sh` 也會把它建成套件（[見上](#套件deb-與-rpm)；沒有發布，也沒有簽章）：
+它也有套件，可以從 release 下載，或用 `packages/build.sh` 建（[見上](#套件deb-與-rpm)；沒有簽章）：
 
 | 用途 | Debian、Ubuntu | RHEL 與相近的發行版 |
 | --- | --- | --- |

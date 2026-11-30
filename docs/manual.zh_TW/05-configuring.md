@@ -280,6 +280,6 @@ Ansible、Puppet、Salt、Chef 可以像管其他設定一樣管 `conf.d` 裡的
      暫存的檔案也要符合同樣的擁有者與權限規則。[examples/deploy/emfor-check-staged.sh](../../examples/deploy/emfor-check-staged.sh) 會建這樣一份複本，並以 daemon 的使用者身分檢查它，可以直接當作工具驗證選項呼叫的指令（script 開頭的註解，四個工具各有一行）。如果你自己寫指令，要在裡面設 `umask`（script 用的是 `umask 022`）：工具的 umask 可能讓暫存的 `conf.d` 讓 group 或其他人可寫（Ansible 的結果是 `0777`），`check-config` 會拒絕。片段有效時得到 `config ok`；片段把 `timeout` 設得比 `interval` 大時，結束代碼是 2，並指出是哪個檔案。
    - 先寫檔，再檢查，檢查失敗就把舊檔放回去，`emfor-drain.sh` 就是這樣做的（[第 12 章](12-operating.md#用-drain-做滾動部署)）。
 4. **擁有者與權限。** 主設定檔、`conf.d` 目錄和裡面的檔案，擁有者要是 root 或 daemon 的使用者，group 與其他人都不能寫（檔案 `0644`、目錄 `0755`）。peer 密鑰另外不能讓其他人讀，通常設成 `root:emfor`、`0640`（[第 11 章](11-peer-groups.md#密鑰)）。在資源上直接指定擁有者和權限，檔案才不會先以錯的權限放在那裡。
-5. **套件從哪裡來。** emfor 的 deb 和 rpm 不在任何套件庫裡（[第 4 章](04-installing.md#套件deb-與-rpm)）。自己建，或放進你自己的套件庫，再讓工具從那裡安裝。
+5. **套件從哪裡來。** emfor 的 deb 和 rpm 不在任何套件庫裡（[第 4 章](04-installing.md#套件deb-與-rpm)）。從 release 下載或自己建，放到主機抓得到的地方（例如你自己的套件庫），再讓工具從那裡安裝。
 
 上面這些工具設定在 Debian 12（arm64，有 systemd 的容器）上，用 0.7.0 的 deb 跑過，版本是 Ansible core 2.14.18、Puppet 7.23.0、Salt 3008.5 和 Cinc Client 19.4.46（Chef Infra Client 的免費版本；它的 `verify` 用 `%{path}` 代表暫存檔）。每個工具都做了三件事：裝上有效的片段並 reload emfor；用 `emfor-check-staged.sh` 擋下有錯的片段（舊檔還在，也沒有 reload）；再套用一次有效的片段時，什麼都沒改。沒測過的：其他版本和系統、Progress 官方的 Chef Infra Client，以及從伺服器執行的工具（Puppet server、Salt master）。

@@ -19,10 +19,12 @@ first; this walk-through was run on Linux only.)
 
 Pick one:
 
-- **From a deb or rpm package.** The project does not publish packages; build
-  them from a checkout with `packages/build.sh` (it needs Docker, see
-  [chapter 4](04-installing.md#packages-deb-and-rpm)), then install the one for
-  your system. The deb starts the daemon right away, with no services yet.
+- **From a deb or rpm package.** Download the one for your system from a
+  [release on GitHub](https://github.com/embark-systems/emfor/releases), or
+  build it from a checkout with `packages/build.sh` (it needs Docker), then
+  install it. The packages are not signed;
+  [chapter 4](04-installing.md#packages-deb-and-rpm) says how to check a
+  download. The deb starts the daemon right away, with no services yet.
 - **From source.** With a Rust toolchain (1.85 or later):
 
   ```sh

@@ -18,8 +18,20 @@ that says so.
 
 ## Packages: deb and rpm
 
-The repository builds a deb and an rpm. They are **not published** anywhere
-and **not signed**; you build them yourself, in Docker:
+From 0.8.1 on, a
+[release on GitHub](https://github.com/embark-systems/emfor/releases) carries a
+deb and an rpm of emfor and of [`libemfor`](#client-libraries) for x86-64 and
+arm64, with a file `SHA256SUMS`. They are **not signed**, and they are not in
+an apt or dnf repository. Download the packages you need and `SHA256SUMS` into
+one directory and check them:
+
+```sh
+$ sha256sum -c SHA256SUMS --ignore-missing
+```
+
+This shows that a download is complete and unchanged, not who made it.
+
+You can also build the packages yourself, in Docker:
 
 ```sh
 $ packages/build.sh                         # for this machine's architecture
@@ -95,11 +107,12 @@ The running daemon needs no network beyond the addresses it checks: backends
 are IP addresses, there is no update check and no telemetry, and the `http`
 check does not use a proxy. So the install is the problem, not the run.
 
-- **Build where you have a network, install where you do not.** Build the deb
-  or rpm with `packages/build.sh` on a connected machine ([above](#packages-deb-and-rpm)),
-  copy the file, and install it with `dpkg -i` or `rpm -i`. Check the copy with
-  `sha256sum` against the value you took at the build; the packages are not
-  signed.
+- **Get the package where you have a network, install where you do not.** On a
+  connected machine, download the deb or rpm from a release or build it with
+  `packages/build.sh` ([above](#packages-deb-and-rpm)), copy the file, and
+  install it with `dpkg -i` or `rpm -i`. Check the copy with `sha256sum`
+  against the release's `SHA256SUMS` or the value you took at the build; the
+  packages are not signed.
 - **`ca-certificates` is a dependency of both packages.** Bring it from your
   internal mirror. For a server whose certificate a private CA signed, point
   the check's `ca_file` at the CA instead of installing it system-wide
@@ -320,8 +333,8 @@ Every client reads the store through `libemfor`, built from
 [cargo-c](https://github.com/lu-zero/cargo-c). It contains emfor's own LMDB
 build; a system liblmdb cannot read the store.
 
-`packages/build.sh` builds it as packages too ([above](#packages-deb-and-rpm);
-not published, not signed):
+It comes as packages too, from a release or built by `packages/build.sh`
+([above](#packages-deb-and-rpm); not signed):
 
 | What for | Debian, Ubuntu | RHEL and relatives |
 | --- | --- | --- |

@@ -391,9 +391,9 @@ fit emfor.
    ([chapter 11](11-peer-groups.md#the-secret)). Set owner and mode on the
    resource, so that the file is never in place with a wrong one.
 5. **Where the package comes from.** The deb and rpm of emfor are not in any
-   repository ([chapter 4](04-installing.md#packages-deb-and-rpm)). Build
-   them, or put them in a repository of your own, and let the tool install
-   from there.
+   repository ([chapter 4](04-installing.md#packages-deb-and-rpm)). Download
+   them from a release or build them, put them where your hosts can get them,
+   for example a repository of your own, and let the tool install from there.
 
 The tool settings above were run on Debian 12 (arm64, a container with
 systemd) with the 0.7.0 deb, using Ansible core 2.14.18, Puppet 7.23.0,

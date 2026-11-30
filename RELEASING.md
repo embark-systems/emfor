@@ -3,7 +3,8 @@
 One release covers the daemon, `emfor-check`, `libemfor` and every client:
 they share one version number, and `libemfor` must come from the same
 release as the daemon. A release is a tag `vX.Y.Z` with a GitHub Release,
-plus a tag `clients/go/vX.Y.Z` for the Go client. Releases ship source only.
+plus a tag `clients/go/vX.Y.Z` for the Go client. The Release holds the source
+and, attached in step 7, deb and rpm packages.
 
 The steps below use `X.Y.Z` for the new version.
 
@@ -141,7 +142,7 @@ runs the fuzz targets here for 10 minutes each.
 
 ### The rpm under systemd
 
-If the release ships the rpm, test it before tagging with
+Every release ships the rpm: test it before tagging with
 [tools/rpm-release-test.sh](tools/rpm-release-test.sh). It starts Rocky Linux 9
 with systemd as PID 1 in docker, and checks install, start, reload, stop,
 `rpm -V`, removal and reinstall; with the previous release's rpm as second
@@ -247,22 +248,86 @@ Open each link in the published Release once.
 
 ### Packages and their signatures
 
-The deb and rpm are not attached to the Release by this procedure; a release
-that ships them builds them first ([packages/README.md](packages/README.md)).
-With a release key, sign them and attach what a user needs to check them, in
-the same Release:
+Every Release carries the deb and rpm of `emfor` and of `libemfor` for x86-64
+and arm64, with a `SHA256SUMS` of the twelve files. Build them from the tag, in
+a worktree of it. The commands here are for an arm64 machine, which builds the
+x86-64 packages under emulation. `packages/build.sh` empties `packages/dist/`
+of packages, so copy them out after each run:
 
 ```sh
-SIGN_KEY=<fingerprint> tools/sign-packages.sh sign
-tools/sign-packages.sh verify          # clean Debian and Rocky containers, public key only
-gh release upload vX.Y.Z packages/dist/emfor_* packages/dist/emfor-[0-9]* packages/dist/libemfor* \
-  packages/dist/SHA256SUMS* packages/dist/emfor-release.asc packages/dist/emfor-release.gpg
+git worktree add /tmp/emfor-release vX.Y.Z
+mkdir /tmp/emfor-dist /tmp/emfor-dist/arm64 /tmp/emfor-dist/amd64   # if it is left from before, remove it
+(cd /tmp/emfor-release && packages/build.sh &&
+  cp packages/dist/*.deb packages/dist/*.rpm /tmp/emfor-dist/arm64/)
+(cd /tmp/emfor-release && PLATFORM=linux/amd64 packages/build.sh &&
+  cp packages/dist/*.deb packages/dist/*.rpm /tmp/emfor-dist/amd64/)
+git worktree remove --force /tmp/emfor-release
+ls /tmp/emfor-dist/*                    # six packages in each
+```
+
+Test the files you are going to attach; `/tmp/emfor-prev.rpm` is the previous
+release's rpm of [step 4](#the-rpm-under-systemd). The x86-64 `libemfor`
+packages need an x86-64 Rocky Linux image under a tag of its own.
+`docker pull --platform` moves the tag `rockylinux:9`, which the test scripts
+use by default, so keep it and put it back:
+
+```sh
+tools/libemfor-package-test.sh /tmp/emfor-dist/arm64
+tools/rpm-release-test.sh /tmp/emfor-dist/arm64/emfor-X.Y.Z-1.aarch64.rpm /tmp/emfor-prev.rpm
+
+docker tag rockylinux:9 emfor-rocky-keep
+docker pull --platform linux/amd64 rockylinux:9 && docker tag rockylinux:9 emfor-rocky-amd64
+docker tag emfor-rocky-keep rockylinux:9 && docker rmi emfor-rocky-keep
+PACKAGES_IMAGE=emfor-packages-linux-amd64 ROCKY_IMAGE=emfor-rocky-amd64 \
+  tools/libemfor-package-test.sh /tmp/emfor-dist/amd64
+```
+
+Each test must end with `all checks passed`. None of these runs the x86-64
+`emfor` packages under systemd: the Packages workflow
+([above](#the-packages-on-x86-64)) does that, on its own build of the same
+commit.
+
+Put the packages and their checksums together, attach them, and compare what
+GitHub received:
+
+```sh
+mkdir /tmp/emfor-assets
+cp /tmp/emfor-dist/*/* /tmp/emfor-assets/
+(cd /tmp/emfor-assets && LC_ALL=C shasum -a 256 *.deb *.rpm > SHA256SUMS)   # sha256sum on Linux
+gh release upload vX.Y.Z /tmp/emfor-assets/*
+gh api repos/embark-systems/emfor/releases/tags/vX.Y.Z \
+  --jq '.assets[] | select(.name | test("[.](deb|rpm)$")) | "\(.digest | ltrimstr("sha256:"))  \(.name)"' \
+  | LC_ALL=C sort > /tmp/emfor-remote.sums
+LC_ALL=C sort /tmp/emfor-assets/SHA256SUMS | diff - /tmp/emfor-remote.sums    # prints nothing
+```
+
+Then add a `### Packages` section to the Release's notes. It says what the
+packages were built from and on what, that they are not signed, that
+`sha256sum -c SHA256SUMS --ignore-missing` shows that a download is complete and
+unchanged but not who made it, and what was tested with these files and what was
+not (list only what was run):
+
+```sh
+gh release view vX.Y.Z --json body --jq .body > /tmp/emfor-notes.md
+# add the section to /tmp/emfor-notes.md
+gh release edit vX.Y.Z --notes-file /tmp/emfor-notes.md
+```
+
+There is no release key yet, so the packages are attached unsigned. With a
+release key, sign them before the upload and attach what a user needs to check
+them, in the same Release. `tools/sign-packages.sh sign` writes `SHA256SUMS`
+itself, after it has signed (signing changes an rpm), and needs Linux for
+`rpmsign`. In place of the `shasum` line:
+
+```sh
+SIGN_KEY=<fingerprint> tools/sign-packages.sh sign /tmp/emfor-assets
+tools/sign-packages.sh verify /tmp/emfor-assets   # clean Debian and Rocky containers, public key only
 ```
 
 The key's fingerprint is published in `SECURITY.md` and in the manual, so that
 a user can compare it with the key in the Release; do that in the commit of the
-first signed release, not later. Without a release key this section is skipped
-and the packages stay unsigned.
+first signed release, not later, and change what the manual says about unsigned
+packages in the same commit.
 
 ## 8. Check the Go client
 

@@ -15,7 +15,7 @@
 
 兩種方式選一種：
 
-- **用 deb 或 rpm 套件。** 專案不發布套件，要你自己在 checkout 裡用 `packages/build.sh` 建出來（需要 Docker，見[第 4 章](04-installing.md#套件deb-與-rpm)），再裝適合你系統的那一個。deb 一裝好就會啟動 daemon，這時還沒有任何服務。
+- **用 deb 或 rpm 套件。** 從 [GitHub release](https://github.com/embark-systems/emfor/releases) 下載適合你系統的那一個，或在 checkout 裡用 `packages/build.sh` 自己建（需要 Docker），再安裝。套件沒有簽章，下載後怎麼核對見[第 4 章](04-installing.md#套件deb-與-rpm)。deb 一裝好就會啟動 daemon，這時還沒有任何服務。
 - **從原始碼。** 用 Rust 工具鏈（1.85 或更新）：
 
   ```sh
