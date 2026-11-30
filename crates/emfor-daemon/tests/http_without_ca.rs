@@ -75,10 +75,15 @@ fn http_works_and_verified_https_names_the_missing_certificates() {
         "{:?}",
         busy.reason
     );
-    let tls = r.backend("tls.svc.emfor").unwrap();
-    let reason = tls.reason.unwrap_or_default();
-    assert!(reason.contains("system CA certificates"), "{reason}");
-    assert!(reason.contains("tls_verify = false"), "{reason}");
+    // Not on macOS: certificates are verified with the keychain there, which
+    // these variables do not hide, so the daemon is not without CA
+    // certificates and the check fails for another reason.
+    if !cfg!(target_os = "macos") {
+        let tls = r.backend("tls.svc.emfor").unwrap();
+        let reason = tls.reason.unwrap_or_default();
+        assert!(reason.contains("system CA certificates"), "{reason}");
+        assert!(reason.contains("tls_verify = false"), "{reason}");
+    }
     let (code, log) = d.stop();
     assert_eq!(code, 0, "{log}");
 }

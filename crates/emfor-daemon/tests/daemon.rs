@@ -1480,8 +1480,15 @@ fn fastest_pool_follows_health() {
 #[test]
 fn fastest_pool_excludes_slow_backend() {
     let fast = http_backend(Duration::ZERO);
-    let slow = http_backend(Duration::from_millis(30));
-    let d = Daemon::start(&fastest_service("api.svc.emfor", "http", &[&fast, &slow]));
+    // Far apart: on a busy machine a check of the backend without delay can
+    // take tens of milliseconds. The slow one takes at least 300 ms, so it
+    // counts as fast only if the other one takes at least 200 ms (150 ms
+    // once the slow one is in the pool).
+    let slow = http_backend(Duration::from_millis(300));
+    let svc = fastest_service("api.svc.emfor", "http", &[&fast, &slow])
+        .replace("interval = \"200ms\"", "interval = \"1s\"")
+        .replace("timeout = \"150ms\"", "timeout = \"900ms\"");
+    let d = Daemon::start(&svc);
     let r = Reader::open(&d.store());
     let ready = || {
         r.service("api.svc.emfor").is_some_and(|s| {

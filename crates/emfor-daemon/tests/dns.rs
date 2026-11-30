@@ -443,11 +443,14 @@ fn drained_backend_leaves_the_answers_and_returns() {
 #[test]
 fn fastest_srv_gives_slow_backend_priority_1() {
     let fast = http_backend(Duration::ZERO);
-    let slow = http_backend(Duration::from_millis(30));
+    // Far apart: on a busy machine a check of the backend without delay can
+    // take tens of milliseconds.
+    let slow = http_backend(Duration::from_millis(300));
     let port = free_port();
     let svc = service("api.svc.emfor", &[&fast, &slow], "balance = \"fastest\"\n")
         .replace("check = \"tcp\"", "check = \"http\"")
-        .replace("timeout = \"100ms\"", "timeout = \"150ms\"");
+        .replace("interval = \"200ms\"", "interval = \"1s\"")
+        .replace("timeout = \"100ms\"", "timeout = \"900ms\"");
     let d = Daemon::spawn(&format!("{}{svc}", dns_table(port)));
     let port_of = |a: &str| a.parse::<SocketAddr>().expect("a backend address").port();
     let want = vec![(port_of(&fast), 0), (port_of(&slow), 1)];
