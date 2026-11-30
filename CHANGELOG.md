@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A recipe for anycast with ExaBGP.** `examples/exabgp/emfor-exabgp.sh` runs
+  under ExaBGP and announces an address with BGP only while an emfor service of
+  the host is healthy (chapter 14, "Anycast with ExaBGP", with the settings
+  ExaBGP needs and what was measured). `tests/exabgp/run.sh` tests it, also in
+  the weekly Integrations workflow.
+
 - **The deb and rpm carry the third-party license notices.** The two programs
   contain many crates and the C code that some of them bundle (LMDB, AWS-LC),
   and their licenses ask for notices to come with a binary. Before, the

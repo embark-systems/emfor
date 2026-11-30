@@ -2,7 +2,7 @@
 
 [手冊](README.md) · 上一章：[13. 安全模型](13-security.md) · 下一章：[15. 升級](15-upgrading.md)
 
-這一章說明怎麼讓 proxy、監控與防火牆跟著 emfor 走。每個做法都會列出 repository 裡測它的測試，以及那個測試寫明的版本。**寫這份手冊時，這些測試一個都沒有重跑**；下面的結果是 repository 的測試和前一版手冊的紀錄。
+這一章說明怎麼讓 proxy、監控、防火牆與路由器跟著 emfor 走。每個做法都會列出 repository 裡測它的測試，以及那個測試寫明的版本。**除非該做法另有說明，寫這份手冊時這些測試都沒有重跑**；下面的結果是 repository 的測試和前一版手冊的紀錄。
 
 所有 proxy 做法都要用 emfor 的 DNS server 和 SRV 記錄（[第 10 章](10-dns.md#srv-記錄)），所以 emfor 的設定裡要有 `[dns]`。它們的限制都一樣：
 
@@ -179,6 +179,95 @@ rdr pass on $ext_if inet proto tcp from any to $vip port 80 -> <api> port 8000 r
 - 不會用到權重；`failover` 只會把第一台 backend 放進表。
 - 收到 SERVFAIL 時會清空這個表，pf 則會丟掉沒辦法導向的連線；把 `EMPTY` 設成一個沒有任何程式在聽的本機位址，這些連線就會很快失敗。emfor 沒回答時，表維持原樣。
 - 測試：`tests/pf/run.sh`，FreeBSD 15.1（手動跑，不在 CI 裡）。IPv6 沒有測過。
+
+## 用 ExaBGP 做 anycast
+
+幾台主機持有同一個位址。每台都跑服務、emfor 和 [ExaBGP](https://github.com/Exa-Networks/exabgp)，只有自己的服務健康時，才用 BGP 向路由器公告這個位址；路由器把流量送到其中一台有公告的主機。[examples/exabgp/emfor-exabgp.sh](../../examples/exabgp/emfor-exabgp.sh) 負責串接兩邊：ExaBGP 把它當 process 執行，它每秒問一次 `emfor status`。
+
+每台主機先把位址加到 loopback 介面（也要寫進網路設定，重開機後才會還在），再讓 emfor 檢查**這台主機自己的**服務：
+
+```sh
+# ip addr add 192.0.2.10/32 dev lo
+```
+
+```toml
+[services."web.svc.emfor"]
+check = "http"
+backends = ["127.0.0.1:80"]
+peers = false
+```
+
+`peers = false` 讓這個服務不加入 [peer group](11-peer-groups.md)：`127.0.0.1:80` 在每台主機上是不同的 server，不能讓主機之間一起投票。
+
+ExaBGP 的設定如下，路由器位址和 AS 編號換成你自己的：
+
+```text
+process emfor {
+    run /usr/local/libexec/emfor-exabgp.sh -s web.svc.emfor -r 192.0.2.10/32;
+    encoder text;
+}
+neighbor 198.51.100.1 {
+    router-id 198.51.100.11;
+    local-address 198.51.100.11;
+    local-as 65001;
+    peer-as 65000;
+    hold-time 9;
+    api {
+        processes [ emfor ];
+    }
+}
+```
+
+另外還要做兩個設定：
+
+- **關掉 ExaBGP 的回應**：在它的環境變數裡設 `exabgp_api_ack=false`。用 systemd unit 時，執行 `systemctl edit exabgp` 加上：
+
+  ```ini
+  [Service]
+  Environment=exabgp_api_ack=false
+  ```
+
+  ExaBGP 預設每收到一個指令就回一行到腳本的輸入，而腳本不會讀。實測過一次：讓腳本送 20,001 個指令、完全不讀回應，ExaBGP 處理到第 13,105 個就停住（64 KiB 的 pipe 大約裝得下這麼多回應），BGP 連線跟著中斷；設了這個變數就全部處理完。這支腳本只在狀態改變時送指令，所以要跑很久才會碰到。
+
+- **讓 ExaBGP 讀得到 store**（[誰能讀取 store](12-operating.md#誰能讀取-store)），改完重新啟動 ExaBGP：
+
+  ```sh
+  # usermod -g emfor -aG emfor exabgp
+  ```
+
+  哪一半有作用，要看 ExaBGP 怎麼啟動。用 root 啟動時，它自己切換成使用者 `exabgp`：主要群組換成這個使用者的主要群組，啟動時帶著的附加群組保留下來，成員名單裡列了這個使用者的群組不會加進來。直接用這個使用者啟動時（Debian 的 unit 就是這樣：`User=exabgp`、`Group=exabgp`），它帶的是成員名單裡列了這個使用者的群組，主要群組不算數。沒有權限時，腳本會在 ExaBGP 的 log 寫下 `status exit 2` 和 `Permission denied`，而且永遠不公告。
+
+連續 5 次查到健康，腳本才公告路由；只要有一次不健康就收回：服務全部 down（被 drain 的 backend 也算 down）、daemon 是 stale 或 stopped，或讀不到 store。腳本問的是 `emfor status`，因為在 `on_all_down = "open"` 下，就算 backend down 或 daemon 停了，`emfor lookup` 仍然會回答，結束狀態是 0。沒有任何主機健康時，沒有人公告這個位址，路由器就沒有到它的路由。腳本的選項寫在檔頭註解。
+
+### 維運
+
+- 要讓一台主機退出，在它的 backend 上設 `drain = true` 再 reload emfor（[drain](12-operating.md#用-drain-做滾動部署)）；拿掉 drain 就會回來。
+- 設定沒改的 reload 不會動到路由。重新啟動 emfor 可能讓路由短暫收回：立即重啟 8 次有 3 次收回，流量在另一台主機上停留約 5 秒。
+- 請從外部監控路由有沒有跟著服務走，原因是下表最後一列：
+
+| 腳本的狀況 | 結果 |
+| --- | --- |
+| 服務健康時死掉 | ExaBGP 重新啟動它，路由保留。 |
+| 服務 down 時死掉 | 重新啟動的腳本第一次查詢就收回，不是它公告的路由也一樣。 |
+| 一再死掉 | ExaBGP 放棄並結束，路由跟著收回。 |
+| 卡住 | **路由一直留著**，不管服務變成怎樣。ExaBGP 不會發現。 |
+
+下表是路由器改路由所花的時間。檢查用預設值（`interval` 2 s、`timeout` 1 s、`rise` 2、`fall` 3），在 Docker 網路上用這支腳本較早的版本量測，每項一到幾次，BIRD 路由器只隔一個 hop：
+
+| 事件 | 時間 |
+| --- | --- |
+| backend 停掉 | 4.9 到 6.3 s |
+| backend 恢復 | 7.1 到 8.8 s |
+| emfor 停止 | 0.8 s |
+| emfor 被 `kill -9` | 3.2 到 3.5 s |
+| `drain = true` 加 reload | 0.2 s |
+| 取消 drain | 4.1 s |
+| ExaBGP 被 `kill -9` | 0.01 s |
+| 主機斷網（`hold-time 9`，只量一次） | 6.1 s；102 個請求失敗 15 個 |
+
+整台主機消失是由 BGP 發現，不是 emfor，所以要多久取決於 hold time。這些量測中，7 輪有 3 輪在路由恢復後約 7 到 13 秒出現 1 到 4 個請求逾時（上限 0.3 秒），原因沒有查出來。
+
+測試：`tests/exabgp/run.sh`，寫這份手冊時跑過，版本是 ExaBGP 4.2.21 與 BIRD 2.0.12（Debian 12 套件）。它用容器搭兩台主機和一台路由器，測 backend 故障、emfor 停止與被 kill、腳本死掉一次、drain，以及兩種啟動 ExaBGP 的方式（systemd unit 用一支設定相同使用者和群組的替身代替）。它不量時間；腳本一再死掉或卡住的情況，只在較早的量測裡試過。真實路由器、其他 BGP daemon、多條等價路徑（ECMP）、IPv6、systemd 底下的 ExaBGP 和 FreeBSD 都沒有試過。
 
 ## Nagios、Icinga 與其他監控
 

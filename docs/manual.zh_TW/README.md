@@ -29,7 +29,7 @@
 | 11 | [聯防群組](11-peer-groups.md) | 想讓同一個資料中心的主機分享檢查結果 |
 | 12 | [維運 emfor](12-operating.md) | 要用 `emfor status` 與 `emfor lookup`、reload、看 metrics 與 log、照顧 store |
 | 13 | [安全模型](13-security.md) | 想知道誰能做什麼，以及哪些東西要鎖好 |
-| 14 | [整合](14-integrations.md) | 要把資料餵給 nginx、HAProxy、Caddy、Prometheus 或 pf，或用 Nagios 監看 emfor |
+| 14 | [整合](14-integrations.md) | 要把資料餵給 nginx、HAProxy、Caddy、Prometheus 或 pf，用 ExaBGP 公告 anycast 位址，或用 Nagios 監看 emfor |
 | 15 | [升級](15-upgrading.md) | 要從 0.7（或更舊的版本）升級到 0.8.0 |
 | 16 | [疑難排解](16-troubleshooting.md) | 要從錯誤訊息著手修好問題 |
 | 17 | [從 HAProxy 或 Consul 搬過來](17-migrating.md) | 要轉換現有的設定 |

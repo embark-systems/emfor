@@ -2,10 +2,10 @@
 
 [Contents](README.md) · Previous: [13. Security model](13-security.md) · Next: [15. Upgrading](15-upgrading.md)
 
-How to make proxies, monitoring and firewalls follow emfor. Each recipe
+How to make proxies, monitoring, firewalls and routers follow emfor. Each recipe
 lists the test in the repository that exercises it and the versions it names.
-**None of these tests was rerun for this manual**; the results below are those
-the repository's tests and the previous manual report.
+**None of these tests was rerun for this manual** unless a recipe says so; the
+results below are those the repository's tests and the previous manual report.
 
 All proxy recipes use emfor's DNS server with SRV records
 ([chapter 10](10-dns.md#srv-records)), so they need `[dns]` in emfor's config.
@@ -241,6 +241,142 @@ rdr pass on $ext_if inet proto tcp from any to $vip port 80 -> <api> port 8000 r
   fail fast. When emfor does not answer, the table stays as it is.
 - Tested by `tests/pf/run.sh` on FreeBSD 15.1 (by hand, not in CI). IPv6 was
   not run.
+
+## Anycast with ExaBGP
+
+Several hosts hold the same address. Each runs the service, emfor and
+[ExaBGP](https://github.com/Exa-Networks/exabgp), and announces the address to
+its router with BGP only while its own service is healthy; the routers send the
+traffic to one of the hosts that announce it.
+[examples/exabgp/emfor-exabgp.sh](../../examples/exabgp/emfor-exabgp.sh) is
+the part between the two: ExaBGP runs it as a process, and it asks `emfor
+status` once a second.
+
+On each host, put the address on the loopback interface (and make that part of
+the network configuration, so that it is there after a reboot), and let emfor
+check the service of **this host**:
+
+```sh
+# ip addr add 192.0.2.10/32 dev lo
+```
+
+```toml
+[services."web.svc.emfor"]
+check = "http"
+backends = ["127.0.0.1:80"]
+peers = false
+```
+
+`peers = false` keeps the service out of a [peer group](11-peer-groups.md):
+`127.0.0.1:80` is another server on every host, so the hosts must not vote on
+it.
+
+ExaBGP's configuration, with the router's address and your own AS numbers:
+
+```text
+process emfor {
+    run /usr/local/libexec/emfor-exabgp.sh -s web.svc.emfor -r 192.0.2.10/32;
+    encoder text;
+}
+neighbor 198.51.100.1 {
+    router-id 198.51.100.11;
+    local-address 198.51.100.11;
+    local-as 65001;
+    peer-as 65000;
+    hold-time 9;
+    api {
+        processes [ emfor ];
+    }
+}
+```
+
+Two settings are needed beside it:
+
+- **Turn ExaBGP's answers off** with `exabgp_api_ack=false` in its
+  environment, for a systemd unit with `systemctl edit exabgp`:
+
+  ```ini
+  [Service]
+  Environment=exabgp_api_ack=false
+  ```
+
+  By default ExaBGP answers every command with a line on the script's input,
+  which the script does not read. In a one-off run with a script that sent
+  20,001 commands and read nothing, ExaBGP stopped after 13,105 of them (a pipe
+  of 64 KiB holds about that many answers) and the BGP session dropped; with the
+  variable it handled all of them. This script sends a command only when the
+  state changes, so the fault would show only after a long time.
+
+- **Let ExaBGP read the store**
+  ([who can read it](12-operating.md#who-can-read-the-store)), then restart it:
+
+  ```sh
+  # usermod -g emfor -aG emfor exabgp
+  ```
+
+  Which half counts depends on how ExaBGP is started. Started as root, it
+  changes to the user `exabgp` itself: that user's primary group takes the
+  place of root's, the supplementary groups it was started with stay, and the
+  groups that list the user as a member are not added. Started as that user, as Debian's unit does (`User=exabgp`,
+  `Group=exabgp`), it has the groups that list the user as a member, and the
+  primary group does not count. Without access the script writes `status exit
+  2` with `Permission denied` to ExaBGP's log and never announces.
+
+The script announces the route after 5 polls in a row said healthy, and
+withdraws it at the first one that did not: the service is all down (a drained
+backend counts as down), the daemon is stale or stopped, or the store cannot be
+read. It asks `emfor status` because `emfor lookup` still answers, with exit
+status 0, when `on_all_down = "open"` and the backend is down or the daemon is
+stopped. When no host is healthy, nobody announces the address and the routers
+have no route to it. The script's header lists its options.
+
+### Operating it
+
+- To take a host out, set `drain = true` on its backend and reload emfor
+  ([drain](12-operating.md#a-rolling-deploy-with-drain)); remove it to bring
+  the host back.
+- A reload without a change left the route alone. A restart of emfor can
+  withdraw it for a moment: 3 of 8 immediate restarts did, and the traffic
+  stayed on the other host for about 5 s.
+- Monitor from outside that the routes follow the services, because of the last
+  line here:
+
+| The script | Result |
+| --- | --- |
+| Dies while the service is healthy | ExaBGP starts it again; the route stays. |
+| Dies while the service is down | The new run withdraws at its first poll, also a route it did not announce. |
+| Dies again and again | ExaBGP gives up and exits, and the route goes with it. |
+| Hangs | **The route stays**, whatever happens to the service. ExaBGP does not notice. |
+
+How long it took until the router changed its route, with the default check
+settings (`interval` 2 s, `timeout` 1 s, `rise` 2, `fall` 3), measured once or
+a few times with an earlier form of the script, on a Docker network with a BIRD
+router one hop away:
+
+| Event | Time |
+| --- | --- |
+| The backend stops | 4.9 to 6.3 s |
+| The backend is back | 7.1 to 8.8 s |
+| emfor is stopped | 0.8 s |
+| emfor is killed (`kill -9`) | 3.2 to 3.5 s |
+| `drain = true` and a reload | 0.2 s |
+| The drain is removed | 4.1 s |
+| ExaBGP is killed (`kill -9`) | 0.01 s |
+| The host loses the network (`hold-time 9`, once) | 6.1 s; 15 of 102 requests failed |
+
+A host that disappears is noticed by BGP, not by emfor, so the hold time
+decides how long that takes. In those measurements, 3 of 7 runs also had 1 to 4
+requests time out (a limit of 0.3 s) some 7 to 13 s after a route came back; the
+cause was not found.
+
+Tested by `tests/exabgp/run.sh`, which was run for this manual with ExaBGP
+4.2.21 and BIRD 2.0.12 (the Debian 12 packages): two hosts and a router in
+containers, a backend that fails, emfor stopped and killed, the script dying
+once, drain, and both ways of starting ExaBGP (the systemd unit through a
+stand-in that sets the same user and groups). It times nothing, and a script
+that dies again and again or hangs was tried only in the earlier measurements.
+Real routers, other BGP daemons, several equal paths (ECMP), IPv6, ExaBGP under
+systemd and FreeBSD were not tried.
 
 ## Nagios, Icinga and other monitoring
 

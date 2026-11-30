@@ -34,7 +34,7 @@ one table.
 | 11 | [Peer groups](11-peer-groups.md) | let the hosts of a data centre share check results |
 | 12 | [Operating emfor](12-operating.md) | use `emfor status` and `emfor lookup`, reload, read metrics and logs, look after the store |
 | 13 | [Security model](13-security.md) | know who can do what, and what to lock down |
-| 14 | [Integrations](14-integrations.md) | feed nginx, HAProxy, Caddy, Prometheus or pf, or monitor emfor from Nagios |
+| 14 | [Integrations](14-integrations.md) | feed nginx, HAProxy, Caddy, Prometheus or pf, announce an anycast address with ExaBGP, or monitor emfor from Nagios |
 | 15 | [Upgrading](15-upgrading.md) | upgrade from 0.7 (or older) to 0.8.0 |
 | 16 | [Troubleshooting](16-troubleshooting.md) | fix something, starting from the error message |
 | 17 | [Migrating from HAProxy or Consul](17-migrating.md) | translate an existing setup |
