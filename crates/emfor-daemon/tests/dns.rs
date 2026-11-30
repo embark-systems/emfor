@@ -223,6 +223,16 @@ fn reload_rejects_listen_change_and_applies_balance_and_ttl() {
         service("api.svc.emfor", &backends, "")
     ));
     wait_for(|| ask(port, "api.svc.emfor", RecordType::A).is_some());
+    // Wait until both have failed a check. Until then the answers can name one
+    // backend only: the one not checked yet, while the other has failed.
+    let reader = common::Reader::open(&d.store());
+    wait_for(|| {
+        reader.service("api.svc.emfor").is_some_and(|r| {
+            r.backends
+                .iter()
+                .all(|b| b.state == emfor_format::HealthState::Unhealthy)
+        })
+    });
     let picks: Vec<String> = (0..4)
         .map(|_| {
             a_record(&ask(port, "api.svc.emfor", RecordType::A).unwrap())
