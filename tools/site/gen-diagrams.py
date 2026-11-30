@@ -262,6 +262,53 @@ def cover_080(lang):
     return s + "</svg>\n"
 
 
+def cover_081(lang):
+    T = {
+        "en": dict(
+            title="emfor 0.8.1: a security fix, sturdier reloads, nothing breaks",
+            sub="Apart from tests and the version number, only the dependencies of the shipped code changed",
+            c1="Unchanged since 0.8.0", c1r=["store format 2", "plugin protocol 1", "libemfor.so.0.8", "config format", "stable interfaces"],
+            same="same",
+            c2="Fixes", c2r=["hickory 0.26.4 (security)", "reload without /bin/kill", "emfor-drain.sh on FreeBSD", "peers-sync retries a reload", "other dependency updates"],
+            c3="Packages and docs", c3r=["license notices in deb, rpm", "packages of libemfor", "x86-64 upgrade tests", "anycast with ExaBGP", "a page for every client"],
+            up="Upgrading", up1="Upgrade the daemon, libemfor and the clients together; no config change.",
+            up2="Copy the systemd unit and deploy scripts again if you made your own copies."),
+        "zh": dict(
+            title="emfor 0.8.1：安全修正、更牢靠的 reload，沒有不相容變更",
+            sub="除了測試和版本號，出貨的程式碼只換了相依套件",
+            c1="和 0.8.0 一樣", c1r=["store 格式 2", "plugin 協定 1", "libemfor.so.0.8", "設定檔格式", "穩定介面"],
+            same="沒變",
+            c2="修正", c2r=["hickory 0.26.4（安全修正）", "reload 不需要 /bin/kill", "emfor-drain.sh 支援 FreeBSD", "peers-sync 會重試 reload", "其他相依套件更新"],
+            c3="套件和文件", c3r=["deb、rpm 附授權聲明", "libemfor 的套件", "x86-64 升級測試", "用 ExaBGP 做 anycast", "每個 client 一頁手冊"],
+            up="怎麼升級", up1="daemon、libemfor 和 client 一起升級；設定檔不用改。",
+            up2="自己複製過 systemd unit 或部署腳本的，要重新複製。"),
+    }[lang]
+    s = HEAD % (1200, 675, 1200, 675, 1200, 675)
+    s += text(60, 66, T["title"], 30, 700)
+    s += text(60, 102, T["sub"], 19, 400, "#5b6472")
+    cols = [
+        (60, T["c1"], T["c1r"], "#f8fafc", "#9aa1ab", "#e8f6ed", "#1f7a3d"),
+        (430, T["c2"], T["c2r"], "#fff4e0", "#e0a43a", "#ffffff", "#e0a43a"),
+        (800, T["c3"], T["c3r"], "#eaf1ff", "#2f6fde", "#ffffff", "#2f6fde"),
+    ]
+    for i, (x, head, rows, bg, bd, rf, rs) in enumerate(cols):
+        s += box(x, 140, 340, 330, bg, bd, 2.5 if i == 2 else 2)
+        s += text(x + 20, 172, head, 18, 700)
+        for j, r in enumerate(rows):
+            y = 190 + 56 * j
+            s += box(x + 20, y, 300, 48, rf, rs, 2)
+            if i == 0:
+                s += text(x + 36, y + 30, r, 15, 700, mono=True)
+                s += text(x + 304, y + 30, T["same"], 15, 600, "#1f7a3d", "end")
+            else:
+                s += text(x + 36, y + 30, r, 15, 600)
+    s += box(60, 500, 1080, 139, "#fff4e0", "#e0a43a")
+    s += text(84, 536, T["up"], 18, 700)
+    s += text(84, 578, T["up1"], 18, 600)
+    s += text(84, 614, T["up2"], 16, 400, "#5b6472")
+    return s + "</svg>\n"
+
+
 def arch(lang):
     T = {
         "en": dict(title="How emfor fits on one host",
@@ -316,4 +363,5 @@ for lang, suf in (("en", ""), ("zh", ".zh")):
     open(f"{out}/emfor-0.6.0{suf}.svg", "w").write(cover_060(lang))
     open(f"{out}/emfor-0.7.1{suf}.svg", "w").write(cover_071(lang))
     open(f"{out}/emfor-0.8.0{suf}.svg", "w").write(cover_080(lang))
+    open(f"{out}/emfor-0.8.1{suf}.svg", "w").write(cover_081(lang))
     open(f"{out}/emfor-architecture{suf}.svg", "w").write(arch(lang))
