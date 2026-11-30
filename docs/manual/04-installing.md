@@ -93,12 +93,12 @@ Ubuntu 24.04 by `tools/deb-host-test.sh` (install, reload, restart, a killed
 daemon, removal, purge, an upgrade from 0.7.1 and back), and the rpm on
 Rocky Linux 9.9 with SELinux enforcing (start, checks, reload; no denial).
 The deb also ran on Ubuntu 24.04 with AppArmor enabled (no denial); see
-[chapter 13](13-security.md#selinux-and-apparmor). Packages built on x86-64
-from the source after 0.8.0 passed `tools/deb-host-test.sh` on an Ubuntu 26.04
-virtual machine and `tools/rpm-release-test.sh` in a Rocky Linux 9 container,
-each with an upgrade from the packages built from 0.8.0 and back (both carry the
-version number 0.8.0, so this was no upgrade between versions). **Not tested**:
-the packages on a physical machine, other distributions. See
+[chapter 13](13-security.md#selinux-and-apparmor). Packages of 0.8.1 built on
+x86-64 passed `tools/deb-host-test.sh` on an Ubuntu 26.04 virtual machine and
+`tools/rpm-release-test.sh` in a Rocky Linux 9 container, each with an upgrade
+from the packages built from 0.8.0 and back (a build made for the test, not the
+files attached to the release). **Not tested**: the packages on a physical
+machine, other distributions. See
 [packages/README.md](../../packages/README.md).
 
 ## Without network access

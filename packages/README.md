@@ -145,14 +145,14 @@ from 0.7.0 over a changed `emfor.toml` (whose packaged version had changed)
 kept the admin's file, wrote `emfor.toml.rpmnew`, restarted the daemon and
 downgraded back.
 
-On x86-64 the Packages workflow ran the two scripts on 2026-11-30, on 0.8.0
-plus the changes not yet released: `tools/deb-host-test.sh` passed on the
-runner, a virtual machine with Ubuntu 26.04.1 and systemd 259, and
-`tools/rpm-release-test.sh` in a Rocky Linux 9 container, each with an upgrade
-from the packages built from the tag v0.8.0 and a downgrade back. Both builds
-carry the version 0.8.0-1, so neither was an upgrade between two version
-numbers, and the packaged `emfor.toml` was the same in both, so no `.rpmnew`
-was tested.
+On x86-64 the Packages workflow ran the two scripts on 2026-11-30, on the
+commit of 0.8.1: `tools/deb-host-test.sh` passed on the runner, a virtual
+machine with Ubuntu 26.04.1 and systemd 259, and `tools/rpm-release-test.sh`
+in a Rocky Linux 9 container, each with an upgrade from the packages built from
+the tag v0.8.0 (0.8.0-1 to 0.8.1-1: the daemon is restarted, a changed
+`emfor.toml` and the state history stay) and a downgrade back. The packaged
+`emfor.toml` was the same in both, so no `.rpmnew` was tested. The workflow
+tests its own build, not the files attached to the release.
 
 The `libemfor` packages of 0.8.0 plus the changes not yet released were run
 by `tools/libemfor-package-test.sh` on arm64 and x86-64: in Debian 11 both
