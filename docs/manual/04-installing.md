@@ -70,14 +70,16 @@ and RHEL 8 has 2.28; use RHEL 9 or later (the deb: Debian 11 or later).
 
 What has been tested: the deb and the rpm in Debian 12 and Rocky Linux 9
 containers on arm64 (install, remove, purge, upgrade over a changed config),
-the deb under systemd 252 as PID 1 in a Debian 12 container, and the rpm under
-systemd as PID 1 in a Rocky Linux 9 container (start, reload, stop, `rpm -V`,
-remove and reinstall, an upgrade from the previous release and back). **Not
-tested**: the packages on a real host (a container is not one), x86-64
-packages, other distributions. The rpm was also run on Rocky Linux
-9.9 in a virtual machine with SELinux enforcing (start, checks, reload; no
-denial) and the deb on Ubuntu 24.04 with AppArmor enabled (no denial); see
-[chapter 13](13-security.md#selinux-and-apparmor). See
+the deb under systemd 252 as PID 1 in a Debian 12 container, and the rpm
+under systemd as PID 1 in a Rocky Linux 9 container (start, reload, stop,
+`rpm -V`, remove and reinstall, an upgrade from the previous release and
+back). On arm64 virtual machines with their own systemd: the deb of 0.8.0 on
+Ubuntu 24.04 by `tools/deb-host-test.sh` (install, reload, restart, a killed
+daemon, removal, purge, an upgrade from 0.7.1 and back), and the rpm on
+Rocky Linux 9.9 with SELinux enforcing (start, checks, reload; no denial).
+The deb also ran on Ubuntu 24.04 with AppArmor enabled (no denial); see
+[chapter 13](13-security.md#selinux-and-apparmor). **Not tested**: the
+packages on a physical machine, x86-64 packages, other distributions. See
 [packages/README.md](../../packages/README.md).
 
 ## Without network access

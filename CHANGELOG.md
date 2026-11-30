@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The deb has a test on a host, and the x86-64 packages a workflow.** New
+  `tools/deb-host-test.sh` installs the deb on a Debian or Ubuntu machine with
+  systemd (and purges it again: a test machine only) and checks install,
+  reload, restart, a killed daemon, `dpkg -V`, removal, purge, and with the
+  previous deb an upgrade and a downgrade. It passed on Ubuntu 24.04 arm64
+  with 0.8.0, upgrading from 0.7.1. The new Packages workflow, started by hand,
+  is to build the packages on x86-64 and run it and `tools/rpm-release-test.sh`
+  there (RELEASING.md); it has not run yet.
+
 - **A recipe for anycast with ExaBGP.** `examples/exabgp/emfor-exabgp.sh` runs
   under ExaBGP and announces an address with BGP only while an emfor service of
   the host is healthy (chapter 14, "Anycast with ExaBGP", with the settings

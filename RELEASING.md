@@ -122,14 +122,16 @@ on every run, so the checks are not affected; but before building against
 `ci.yml` runs on every push. The other workflows run once a week and by
 hand, so a release is the one time they all run together: Integrations
 (emfor with nginx, HAProxy, Prometheus, Caddy, Vector and the rest), CodeQL
-and Fuzz. Start them on the pushed `main`, before step 6, and wait for all
-of them:
+and Fuzz. Packages (the x86-64 deb and rpm, step "The packages on x86-64"
+below) runs by hand only. Start them on the pushed `main`, before step 6,
+and wait for all of them:
 
 ```sh
 gh workflow run Integrations
 gh workflow run CodeQL
 gh workflow run Fuzz
-gh run list --limit 6 --json name,status,conclusion
+gh workflow run Packages
+gh run list --limit 8 --json name,status,conclusion
 ```
 
 Each must end `success`, and CodeQL must leave no new open alert. A failure
@@ -155,11 +157,26 @@ packages/build.sh
 tools/rpm-release-test.sh packages/dist/emfor-X.Y.Z-1.*.rpm /tmp/emfor-prev.rpm
 ```
 
-It must end with `all checks passed`. Run it once on an x86-64 host as well
-(`PLATFORM=linux/amd64 packages/build.sh` is slow under emulation, so build
-there), and once on a Rocky Linux VM by hand if you can: a container is not a
-real host and has no SELinux. Only what was run may be listed as tested in
-[packages/README.md](packages/README.md) and chapter 4 of the manual.
+It must end with `all checks passed`. Run it once on a Rocky Linux VM by hand
+if you can: a container is not a real host and has no SELinux. Only what was
+run may be listed as tested in [packages/README.md](packages/README.md) and
+chapter 4 of the manual.
+
+### The packages on x86-64
+
+The Packages workflow (`.github/workflows/packages.yml`) builds the deb and
+rpm on an x86-64 runner (under emulation here it is slow), and tests them with
+an upgrade from the newest `v*` tag and a downgrade back: the deb on the
+runner itself, an Ubuntu machine with systemd, by
+[tools/deb-host-test.sh](tools/deb-host-test.sh), and the rpm by
+`tools/rpm-release-test.sh`. Both must end with `all checks passed`.
+
+`tools/deb-host-test.sh` also runs on a Debian or Ubuntu test machine, as
+root; it installs and purges emfor there, so not on one that has emfor:
+
+```sh
+sudo tools/deb-host-test.sh --yes NEW.deb PREVIOUS.deb
+```
 
 ## 5. Fuzz
 

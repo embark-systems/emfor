@@ -95,24 +95,29 @@ and the rpm install; the user, the directories and their modes are right;
 user and creates the store; remove, purge and upgrade over a modified config
 behave as above. The deb was also run under systemd 252 as PID 1 in a Debian
 12 container: the postinst enables and starts the unit, the daemon runs as
-`emfor` under the unit's hardening with tcp, http, exec and `emfor-check dns`
-checks, `systemctl reload` refuses a conf.d file that others can write and
-the daemon keeps running, `restart` with an invalid config leaves the unit
-retrying until its start limit (`systemctl reset-failed` after the fix),
-and a killed daemon is started again. The rpm was run under systemd as PID 1
-in a Rocky Linux 9 container by `tools/rpm-release-test.sh`: install (not
-enabled), start, reload, `emfor status --json`, stop, `rpm -V`, removal (a
-changed config stays as `.rpmsave`, the user and the data stay), reinstall,
-an upgrade from the previous release (the daemon is restarted, a changed
-`emfor.toml` stays) and a downgrade back. **Not tested**: x86-64 packages
-(run the script on an x86-64 host), a real host (journald, other cgroup
-limits), and other distributions than the two. The rpm was also run (by hand, not with
-this script) on Rocky Linux 9.9 in a virtual machine with its own systemd and
-SELinux enforcing and the `targeted` policy: the daemon is
+`emfor` under the unit's hardening with tcp, http, exec and `emfor-check
+dns` checks, `systemctl reload` refuses a conf.d file that others can write
+and the daemon keeps running, `restart` with an invalid config leaves the
+unit retrying until its start limit (`systemctl reset-failed` after the
+fix), and a killed daemon is started again. The rpm was run under systemd as
+PID 1 in a Rocky Linux 9 container by `tools/rpm-release-test.sh`: install
+(not enabled), start, reload, `emfor status --json`, stop, `rpm -V`, removal
+(a changed config stays as `.rpmsave`, the user and the data stay),
+reinstall, an upgrade from the previous release (the daemon is restarted, a
+changed `emfor.toml` stays) and a downgrade back. The deb of 0.8.0 was run
+by `tools/deb-host-test.sh` on Ubuntu 24.04.5 arm64 in a virtual machine
+with its own systemd (255) and journal: install (enabled and started),
+reload, restart, a killed daemon, `dpkg -V`, removal, purge, an upgrade from
+0.7.1 over a changed `emfor.toml` (kept, the daemon restarted, the state
+history too) and a downgrade back. **Not tested**: x86-64 packages (the
+Packages workflow is there for them and has not run yet), a physical
+machine, and other distributions than these. The rpm was also run (by hand,
+not with its script) on Rocky Linux 9.9 in a virtual machine with its own
+systemd and SELinux enforcing and the `targeted` policy: the daemon is
 `unconfined_service_t` and raised no denial (manual chapter 13), and an
 upgrade from 0.7.0 over a changed `emfor.toml` (whose packaged version had
-changed) kept the admin's file, wrote `emfor.toml.rpmnew`, restarted the daemon
-and downgraded back.
+changed) kept the admin's file, wrote `emfor.toml.rpmnew`, restarted the
+daemon and downgraded back.
 
 **RHEL 8 and its relatives are not supported.** The packages are built with
 glibc 2.31 and `/usr/bin/emfor` needs symbols up to `GLIBC_2.30`; RHEL 8 has
