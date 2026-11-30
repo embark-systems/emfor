@@ -35,7 +35,11 @@
   license, copyright and notice files) and `COPYRIGHT-rust-std.html` (the Rust
   standard library). The deb installs them in `/usr/share/doc/emfor/`, the rpm
   in `/usr/share/licenses/emfor/`. Making a package with `cargo deb` or
-  `cargo generate-rpm` by hand now needs the script run first.
+  `cargo generate-rpm` by hand now needs the script run first. With
+  `--no-rust-std` the script writes `THIRD-PARTY` alone, for a package that
+  leaves the standard library's notices to the toolchain's own package (meant
+  for the FreeBSD port: the `COPYRIGHT-library.html` of the rust package there
+  lists none of the standard library's dependencies).
 
 - **hickory 0.26.4 (GHSA-jwf5-j4q9-4jj8, severity low).** Before reading a DNS
   message, hickory up to 0.26.3 reserves room for as many questions as the

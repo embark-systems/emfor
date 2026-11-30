@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write the license notices of what is linked into emfor and emfor-check.
 
-    tools/third-party-notices.py [--library] [--target TRIPLE] [--out DIR]
+    tools/third-party-notices.py [--library] [--no-rust-std] [--target TRIPLE]
+                                 [--out DIR]
 
 DIR (default packages/notices) gets two files, which the deb and rpm packages
 install (packages/build.sh runs this before it makes them):
@@ -16,6 +17,11 @@ install (packages/build.sh runs this before it makes them):
 
 With --library the two files are about libemfor, the C client library,
 instead (packages/libemfor.sh).
+
+With --no-rust-std only THIRD-PARTY is written, and it does not mention the
+standard library: for a package that leaves those notices to the package of
+the toolchain, as the FreeBSD port does (the COPYRIGHT-library.html of the rust
+package there lists no dependency of the standard library).
 
 It reads Cargo.lock and the crates cargo has fetched, with `cargo tree` and
 `cargo metadata`, and needs nothing but Python and the toolchain. It stops
@@ -216,7 +222,7 @@ def notices(crate, sysroot):
     return out
 
 
-def third_party(crates, target, sysroot, library):
+def third_party(crates, target, sysroot, library, rust_std):
     if library:
         intro = [
             "Third-party software in libemfor",
@@ -227,8 +233,8 @@ def third_party(crates, target, sysroot, library):
             "license. The license, copyright and notice files they publish follow the",
             "list; a text that several of them share is printed once.",
             f"Built for {target}.",
-            "The Rust standard library is in the library too: its notices are in",
         ]
+        std_in = "library"
     else:
         intro = [
             "Third-party software in emfor and emfor-check",
@@ -239,11 +245,15 @@ def third_party(crates, target, sysroot, library):
             "license. The license, copyright and notice files they publish follow the",
             "list; a text that several of them share is printed once.",
             f"Built for {target}.",
-            "The Rust standard library is in the programs too: its notices are in",
+        ]
+        std_in = "programs"
+    if rust_std:
+        intro += [
+            f"The Rust standard library is in the {std_in} too: its notices are in",
+            "COPYRIGHT-rust-std.html, next to this file.",
         ]
     lines = [
         *intro,
-        "COPYRIGHT-rust-std.html, next to this file.",
         "",
         RULE,
         "Crates",
@@ -268,23 +278,27 @@ def third_party(crates, target, sysroot, library):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--library", action="store_true", help="the notices of libemfor")
+    parser.add_argument(
+        "--no-rust-std", action="store_true", help="leave out the Rust standard library's notices"
+    )
     parser.add_argument("--target", help="target triple (default: this machine's)")
     parser.add_argument("--out", default=os.path.join(ROOT, "packages", "notices"))
     args = parser.parse_args()
     target = args.target or re.search(r"^host: (\S+)$", run("rustc", "-vV"), re.M).group(1)
     sysroot = run("rustc", "--print", "sysroot").strip()
 
-    std = os.path.join(sysroot, "share/doc/rust/COPYRIGHT-library.html")
-    if not os.path.isfile(std):
+    std = None if args.no_rust_std else os.path.join(sysroot, "share/doc/rust/COPYRIGHT-library.html")
+    if std and not os.path.isfile(std):
         fail(f"{std} is not there: it comes with the rustc component of the toolchain")
     crates = linked_crates(target, args.library)
-    text = third_party(crates, target, sysroot, args.library)
+    text = third_party(crates, target, sysroot, args.library, std is not None)
 
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "THIRD-PARTY"), "w", encoding="utf-8") as f:
         f.write(text)
-    with open(std, "rb") as source, open(os.path.join(args.out, "COPYRIGHT-rust-std.html"), "wb") as f:
-        f.write(source.read())
+    if std:
+        with open(std, "rb") as source, open(os.path.join(args.out, "COPYRIGHT-rust-std.html"), "wb") as f:
+            f.write(source.read())
     print(f"third-party-notices: {len(crates)} crates for {target} -> {args.out}")
 
 

@@ -38,7 +38,10 @@ standard library). The script stops the build when a crate publishes no license
 file and the script does not name it, or when a file it expects in a bundled
 library has moved: after a dependency update that does that, look at the crate
 and change the lists at the top of the script. To run `cargo deb` or `cargo
-generate-rpm` by hand, run the script first.
+generate-rpm` by hand, run the script first. A package that leaves the standard
+library's notices to the toolchain's own package (the FreeBSD port) runs it
+with `--no-rust-std`, which writes `THIRD-PARTY` alone and leaves the standard
+library out of it.
 
 ## The libemfor packages
 
