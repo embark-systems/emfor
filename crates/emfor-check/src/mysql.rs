@@ -294,6 +294,7 @@ mod tests {
     use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::oneshot;
 
     /// One protocol packet: 3-byte length, sequence id, payload.
     fn packet(seq: u8, payload: &[u8]) -> Vec<u8> {
@@ -355,13 +356,19 @@ mod tests {
 
     /// A MySQL server for one connection: it accepts any login, answers
     /// the driver's settings query and then `SELECT 1` with one row holding
-    /// `answer`, or with `None` sends the columns and stalls. It returns
-    /// when the client closes the connection, and reports when that was.
+    /// `answer`, or with `None` sends the columns, says so on the returned
+    /// receiver and stalls. It returns when the client closes the
+    /// connection, and reports when that was.
     async fn fake_server(
         answer: Option<Option<&'static str>>,
-    ) -> (SocketAddr, tokio::task::JoinHandle<Instant>) {
+    ) -> (
+        SocketAddr,
+        oneshot::Receiver<()>,
+        tokio::task::JoinHandle<Instant>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let (stalling, stalled) = oneshot::channel();
         let server = tokio::spawn(async move {
             let (mut s, _) = listener.accept().await.unwrap();
             // LONG_PASSWORD, PROTOCOL_41, TRANSACTIONS, SECURE_CONNECTION,
@@ -392,13 +399,16 @@ mod tests {
             assert_eq!(query, b"\x03SELECT 1");
             match answer {
                 Some(value) => result_set(&mut s, &["1"], Some(&[&[value]])).await,
-                None => result_set(&mut s, &["1"], None).await,
+                None => {
+                    result_set(&mut s, &["1"], None).await;
+                    stalling.send(()).unwrap();
+                }
             }
             let mut rest = Vec::new();
             let _ = s.read_to_end(&mut rest).await;
             Instant::now()
         });
-        (addr, server)
+        (addr, stalled, server)
     }
 
     fn fake_req(addr: SocketAddr) -> CheckRequest {
@@ -437,7 +447,7 @@ mod tests {
             ),
         ];
         for (value, want) in rows {
-            let (addr, server) = fake_server(Some(value)).await;
+            let (addr, _, server) = fake_server(Some(value)).await;
             let got = check(&fake_req(addr), &no_options()).await;
             assert_eq!(got, want, "{value:?}");
             server.await.unwrap();
@@ -447,14 +457,24 @@ mod tests {
     #[tokio::test]
     async fn connection_cut_off_by_the_timeout_is_closed() {
         // The server sends the columns of SELECT 1 and then nothing; the
-        // check's timeout drops the connection in the middle of the result.
-        let (addr, server) = fake_server(None).await;
-        let cut = tokio::time::timeout(
-            Duration::from_millis(300),
-            check(&fake_req(addr), &no_options()),
-        )
-        .await;
+        // check is dropped in the middle of the result, as on its timeout.
+        // The time to cut it off starts once the columns are sent: from the
+        // start of the check, a busy machine could cut it off in the login.
+        let (addr, stalled, server) = fake_server(None).await;
+        let (req, settings) = (fake_req(addr), no_options());
+        let mut checking = Box::pin(check(&req, &settings));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::select! {
+                outcome = &mut checking => panic!("the check ended: {outcome:?}"),
+                sent = stalled => sent.expect("the server sends the columns"),
+            }
+        })
+        .await
+        .expect("the columns are sent soon after the check starts");
+        // Time for the driver to read the columns.
+        let cut = tokio::time::timeout(Duration::from_millis(300), &mut checking).await;
         assert!(cut.is_err(), "{cut:?}");
+        drop(checking);
         let dropped = Instant::now();
         let closed = tokio::time::timeout(Duration::from_secs(3), server)
             .await
