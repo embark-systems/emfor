@@ -46,17 +46,27 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --locked --workspace --all-features
+      # cargo test --locked --workspace --all-features, with the test binaries
+      # and the doctests running at the same time.
+      - run: python3 tools/parallel-test.py --locked
       # The default build of the Rust client, with no feature that names the
       # store (spec client-lookup, "Default build"): --all-features cannot
       # see that.
       - run: cargo test --locked -p emfor-client --doc
+      - name: systemd-resolved recipe
+        run: tests/resolver/resolved.sh
+
+  # The recipes that run in a Docker image of their own (it builds emfor from
+  # scratch), so they need nothing from the linux job and run beside it.
+  linux-resolver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: dnsmasq recipe
         run: tests/resolver/run.sh dnsmasq
       - name: unbound recipe
         run: tests/resolver/run.sh unbound
-      - name: systemd-resolved recipe
-        run: tests/resolver/resolved.sh
 
   # Tests that need root: the owner checks of the config files and the peer
   # secret give a file to another user, which only root can do, so on the
@@ -71,7 +81,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked -p emfor-daemon --all-features
+      - run: python3 tools/parallel-test.py --locked -p emfor-daemon
 
   # The fuzz targets are built by no other job, and crates/emfor-daemon/src/
   # dns_fuzz.rs compiles only with `--cfg fuzzing`: a change to a type it
@@ -112,9 +122,13 @@ jobs:
           manifest-path: fuzz/Cargo.toml
           command: check advisories licenses bans sources
 
+  # The VM image is cached again after `prepare`, with the packages and the
+  # compiled dependencies in it: a run that finds it skips `prepare`. A run
+  # that does not (the first one of a week, or after a change to `prepare`) is
+  # much slower: it also restarts the VM and saves the image.
   freebsd:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     # The oldest release still supported and the newest one. One failing
     # does not cancel the other.
     strategy:
@@ -123,6 +137,15 @@ jobs:
         release: ["14.5", "15.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The whole work directory goes into the VM, and from there into the
+          # cached image: leave no token in it.
+          persist-credentials: false
+      # Part of the key of the cached image, so that once a week it is built
+      # again, with the packages (rust among them) FreeBSD has then.
+      - name: Week of the image
+        id: week
+        run: echo "iso=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1
         with:
           release: ${{ matrix.release }}
@@ -132,16 +155,39 @@ jobs:
           # 25 seconds when it works, over 2 minutes and a lost connection
           # (rsync exit 255) on the 14.5 run of cf050bd, after every test passed.
           copyback: false
+          cache-after-prepare: true
+          cache-after-prepare-key-suffix: ${{ steps.week.outputs.iso }}
           # cargo-c, pkgconf, python3 and PHP with FFI: client spike 2
           # (tests/spike/RESULTS.md). The PHP dba same-process check runs
           # only if the php84-dba build has the lmdb handler.
-          prepare: pkg install -y rust cargo-c pkgconf python3 php84 php84-ffi php84-dba
+          #
+          # Then the dependencies of everything `run` builds. The workspace is
+          # copied in anew on every run, so the build output lives outside it,
+          # behind the links `target`. The workspace's own crates are removed
+          # again: each run compiles them from the commit it tests. The text of
+          # `prepare` is part of the cache key.
+          prepare: |
+            pkg install -y rust cargo-c pkgconf python3 php84 php84-ffi php84-dba
+            mkdir -p /var/emfor-target /var/emfor-target-probe
+            ln -sfn /var/emfor-target target
+            ln -sfn /var/emfor-target-probe tests/spike/probe/target
+            cargo test --locked --workspace --all-features --no-run
+            (cd clients/rust && cargo cbuild --release --features capi)
+            (cd tests/spike/probe && cargo cbuild --release --features capi)
+            cargo clean $(cargo metadata --no-deps --format-version 1 |
+              python3 -c 'import json, sys; print(" ".join("-p " + p["name"] for p in json.load(sys.stdin)["packages"]))')
+            (cd tests/spike/probe && cargo clean -p emfor-spike-probe)
+            df -h /
           run: |
             rustc --version
             # The tests that chown a file or switch users return at once
             # unless this is 0 (the log shows whether they ran).
             id -u
-            cargo test --locked --workspace --all-features
+            # `prepare` did not run if the image came from the cache.
+            mkdir -p /var/emfor-target /var/emfor-target-probe
+            ln -sfn /var/emfor-target target
+            ln -sfn /var/emfor-target-probe tests/spike/probe/target
+            python3 tools/parallel-test.py --locked
             # The Rust fork tests (fork_threads, fork_guard*) ran above; the
             # C ones need this script (BSD make cannot run clients/Makefile).
             # A child forked while other threads look up can hang in libthr:
@@ -152,6 +198,7 @@ jobs:
             # left the spike without DNS (run 43790442582). So it goes last.
             sh tests/spike/run.sh 2
             sh tests/resolver/freebsd.sh
+            df -h /
 
   # The C library and the Go, Python, Perl and PHP wrappers: each one's tests
   # and the shared conformance driver (make -C clients test).

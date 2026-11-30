@@ -5,6 +5,9 @@ gate of tools/docker-test.sh runs it; to run it alone:
 
     tools/docker-test.sh 'python3 tools/parallel-test.py'
 
+CI runs it too. Arguments go to every cargo command it runs (CI adds --locked);
+with -p it tests those packages in place of the whole workspace.
+
 It builds with cargo, lets cargo "run" every test binary through a runner that
 only writes down the command, the directory and the environment, and then
 starts them itself. It prints one line per binary, then the whole output of
@@ -21,12 +24,18 @@ import sys
 import tempfile
 import time
 
-CARGO_TEST = ["cargo", "test", "--workspace", "--all-features"]
 RESULT = re.compile(
     r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", re.M
 )
 # Seconds each job took last time, to start the long ones first.
 TIMES = "target/parallel-test-times.json"
+
+
+def cargo_test(arguments):
+    """The cargo test command this run stands in for."""
+    packages = {"-p", "--package"} & set(arguments)
+    selection = [] if packages else ["--workspace"]
+    return ["cargo", "test", *selection, "--all-features", *arguments]
 
 
 def record(queue, argv):
@@ -36,11 +45,11 @@ def record(queue, argv):
         json.dump({"argv": argv, "cwd": os.getcwd(), "env": dict(os.environ)}, f)
 
 
-def test_binaries(queue):
-    """Every test binary of the workspace, as cargo would run it."""
+def test_binaries(queue, command):
+    """Every test binary that command would run, as cargo would run it."""
     runner = [sys.executable, os.path.abspath(__file__), "--record", queue]
     done = subprocess.run(
-        CARGO_TEST
+        command
         # Everything but the doctests, which do not go through a runner alike.
         + ["--lib", "--bins", "--tests"]
         + ["--config", f"target.'cfg(unix)'.runner={json.dumps(runner)}"],
@@ -101,8 +110,9 @@ def report_slow(running):
 def main():
     os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     start = time.monotonic()
+    command = cargo_test(sys.argv[1:])
     # The same targets as plain cargo test, so the examples are built too.
-    status = subprocess.run(CARGO_TEST + ["--no-run"]).returncode
+    status = subprocess.run(command + ["--no-run"]).returncode
     if status:
         return 1
     try:
@@ -115,13 +125,13 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         queue = os.path.join(scratch, "queue")
         os.mkdir(queue)
-        jobs = test_binaries(queue)
+        jobs = test_binaries(queue, command)
         binaries = len(jobs)
         jobs.append(
             {
                 "name": "doctests",
                 "doctests": True,
-                "argv": CARGO_TEST + ["--doc"],
+                "argv": command + ["--doc"],
                 "cwd": os.getcwd(),
                 "env": dict(os.environ),
             }
