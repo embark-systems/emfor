@@ -254,7 +254,7 @@ def main():
 
     std = os.path.join(sysroot, "share/doc/rust/COPYRIGHT-library.html")
     if not os.path.isfile(std):
-        fail(f"{std} is not there; install the toolchain's rust-docs")
+        fail(f"{std} is not there: it comes with the rustc component of the toolchain")
     crates = linked_crates(target)
     text = third_party(crates, target, sysroot)
 
