@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the license notices of what is linked into emfor and emfor-check.
 
-    tools/third-party-notices.py [--target TRIPLE] [--out DIR]
+    tools/third-party-notices.py [--library] [--target TRIPLE] [--out DIR]
 
 DIR (default packages/notices) gets two files, which the deb and rpm packages
 install (packages/build.sh runs this before it makes them):
@@ -13,6 +13,9 @@ install (packages/build.sh runs this before it makes them):
                               bundles. Equal texts are printed once.
     COPYRIGHT-rust-std.html   the Rust project's own notices for the standard
                               library, from the toolchain that builds.
+
+With --library the two files are about libemfor, the C client library,
+instead (packages/libemfor.sh).
 
 It reads Cargo.lock and the crates cargo has fetched, with `cargo tree` and
 `cargo metadata`, and needs nothing but Python and the toolchain. It stops
@@ -30,6 +33,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROGRAMS = ["emfor-daemon", "emfor-check"]
+LIBRARY = ["emfor-client"]  # libemfor, with the feature "capi"
 
 # Crates that publish no license file of their own: the license (which their
 # manifest must offer) whose standard text stands in for it.
@@ -127,12 +131,13 @@ def read(path):
     return text.replace("\r\n", "\n").rstrip() + "\n"
 
 
-def linked_crates(target):
-    """The crates.io packages in the programs' binaries, from cargo metadata."""
+def linked_crates(target, library):
+    """The crates.io packages in the binaries, from cargo metadata."""
     # no-proc-macro: a procedural macro runs in the compiler and is not linked.
     tree = run(
         "cargo", "tree", "--locked", "--target", target,
-        *[arg for name in PROGRAMS for arg in ("-p", name)],
+        *[arg for name in (LIBRARY if library else PROGRAMS) for arg in ("-p", name)],
+        *(["--features", "capi"] if library else []),
         "--edges", "normal,no-proc-macro", "--prefix", "none", "--format", "{p}",
     )
     # A line is "name vVERSION", then for some "(path)" or "(*)".
@@ -211,17 +216,33 @@ def notices(crate, sysroot):
     return out
 
 
-def third_party(crates, target, sysroot):
+def third_party(crates, target, sysroot, library):
+    if library:
+        intro = [
+            "Third-party software in libemfor",
+            "",
+            "libemfor is distributed under the BSD-2-Clause license. The library also",
+            f"contains the {len(crates)} crates listed here, some of which bundle C code,",
+            "among them LMDB (OpenLDAP Public License). Each keeps its own",
+            "license. The license, copyright and notice files they publish follow the",
+            "list; a text that several of them share is printed once.",
+            f"Built for {target}.",
+            "The Rust standard library is in the library too: its notices are in",
+        ]
+    else:
+        intro = [
+            "Third-party software in emfor and emfor-check",
+            "",
+            "emfor is distributed under the BSD-2-Clause license. The programs also",
+            f"contain the {len(crates)} crates listed here, some of which bundle C code,",
+            "among them LMDB (OpenLDAP Public License) and AWS-LC. Each keeps its own",
+            "license. The license, copyright and notice files they publish follow the",
+            "list; a text that several of them share is printed once.",
+            f"Built for {target}.",
+            "The Rust standard library is in the programs too: its notices are in",
+        ]
     lines = [
-        "Third-party software in emfor and emfor-check",
-        "",
-        "emfor is distributed under the BSD-2-Clause license. The programs also",
-        f"contain the {len(crates)} crates listed here, some of which bundle C code,",
-        "among them LMDB (OpenLDAP Public License) and AWS-LC. Each keeps its own",
-        "license. The license, copyright and notice files they publish follow the",
-        "list; a text that several of them share is printed once.",
-        f"Built for {target}.",
-        "The Rust standard library is in the programs too: its notices are in",
+        *intro,
         "COPYRIGHT-rust-std.html, next to this file.",
         "",
         RULE,
@@ -246,6 +267,7 @@ def third_party(crates, target, sysroot):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--library", action="store_true", help="the notices of libemfor")
     parser.add_argument("--target", help="target triple (default: this machine's)")
     parser.add_argument("--out", default=os.path.join(ROOT, "packages", "notices"))
     args = parser.parse_args()
@@ -255,8 +277,8 @@ def main():
     std = os.path.join(sysroot, "share/doc/rust/COPYRIGHT-library.html")
     if not os.path.isfile(std):
         fail(f"{std} is not there: it comes with the rustc component of the toolchain")
-    crates = linked_crates(target)
-    text = third_party(crates, target, sysroot)
+    crates = linked_crates(target, args.library)
+    text = third_party(crates, target, sysroot, args.library)
 
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "THIRD-PARTY"), "w", encoding="utf-8") as f:

@@ -123,7 +123,8 @@ This installs:
 
 Use `--libdir` to choose the library directory, and `--destdir` when building
 a package. `cargo cbuild --release --features capi` builds the same files
-without installing them.
+without installing them. [`packages/build.sh`](../../packages/README.md#the-libemfor-packages)
+builds deb and rpm packages of `libemfor` (without the static library).
 
 Prefer the shared library. It exports only the `emfor_*` functions, so its
 bundled LMDB cannot clash with another LMDB in the same process (for example

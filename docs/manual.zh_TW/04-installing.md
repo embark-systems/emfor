@@ -24,6 +24,8 @@ $ PLATFORM=linux/amd64 packages/build.sh    # 建其他架構（要模擬時很�
 
 建好的套件會放在 `packages/dist/`，檔名是 `emfor_<version>-1_<arch>.deb` 與 `emfor-<version>-1.<arch>.rpm`。
 
+同一個指令也會建出 C client 函式庫 `libemfor` 的套件，跑[client 程式](#client-函式庫)的主機需要它。
+
 執行檔是對 glibc 2.31 建的，所以 Debian 11 以後、Ubuntu 20.04 以後，以及 RHEL 9 與相近的發行版都能跑。
 
 套件會裝這些東西：
@@ -225,6 +227,22 @@ module [nix/module.nix](../../nix/module.nix) 會用 Nix 的設定寫出 `emfor.
 ## client 函式庫
 
 每個 client 都透過 `libemfor` 讀 store。`libemfor` 用 [cargo-c](https://github.com/lu-zero/cargo-c) 從 [clients/rust](../../clients/rust/README.md) 建出來，內含 emfor 自己的 LMDB build；系統的 liblmdb 讀不了 store。
+
+`packages/build.sh` 也會把它建成套件（[見上](#套件deb-與-rpm)；沒有發布，也沒有簽章）：
+
+| 用途 | Debian、Ubuntu | RHEL 與相近的發行版 |
+| --- | --- | --- |
+| 執行用到它的程式（Python 只需要這個） | `libemfor0.8` | `libemfor` |
+| 用它建置程式（C、Go、Perl、PHP） | `libemfor-dev` | `libemfor-devel` |
+
+```sh
+# apt install ./libemfor0.8_*.deb ./libemfor-dev_*.deb
+# dnf install ./libemfor-[0-9]*.rpm ./libemfor-devel-*.rpm
+```
+
+deb 的套件名稱帶有 minor 版號，所以兩個 minor 版本的函式庫可以同時安裝；rpm 的名稱沒有，所以升到新的 minor 版本之前，要先把你的程式重新建置。套件裡沒有 static library，也不會把 daemon 一起裝進來。目前只在 arm64 的 container 裡試過（Debian 11；Rocky Linux 9，但沒有在上面用 devel rpm 建置程式）。
+
+也可以從原始碼建置、安裝：
 
 ```sh
 $ cargo install cargo-c

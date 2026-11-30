@@ -4,8 +4,10 @@ name: Packages
 # (packages/build.sh): the deb is tested on the runner itself, an Ubuntu
 # machine with systemd (tools/deb-host-test.sh), and the rpm in a Rocky Linux
 # container (tools/rpm-release-test.sh), both with an upgrade from the previous
-# release and a downgrade back. Nothing is published. Start it by hand before a
-# release, from the Actions tab or `gh workflow run Packages` (RELEASING.md).
+# release and a downgrade back, and the libemfor packages in containers
+# (tools/libemfor-package-test.sh). Nothing is published. Start it by hand
+# before a release, from the Actions tab or `gh workflow run Packages`
+# (RELEASING.md).
 on:
   workflow_dispatch:
     inputs:
@@ -42,10 +44,15 @@ jobs:
           git worktree add ../emfor-prev "refs/tags/$ref"
           (cd ../emfor-prev && packages/build.sh)
           mkdir ../previous
-          cp ../emfor-prev/packages/dist/*.deb ../emfor-prev/packages/dist/*.rpm ../previous/
+          cp ../emfor-prev/packages/dist/emfor_*.deb ../emfor-prev/packages/dist/emfor-[0-9]*.rpm ../previous/
       - name: Test the deb on this machine
-        run: sudo tools/deb-host-test.sh --yes packages/dist/*.deb ../previous/*.deb
+        run: sudo tools/deb-host-test.sh --yes packages/dist/emfor_*.deb ../previous/*.deb
       - name: Test the rpm in a Rocky Linux container
         # Also when the deb's test failed, to see both results in one run.
         if: success() || failure()
-        run: tools/rpm-release-test.sh packages/dist/*.rpm ../previous/*.rpm
+        run: tools/rpm-release-test.sh packages/dist/emfor-[0-9]*.rpm ../previous/*.rpm
+      - name: Test the libemfor packages in Debian and Rocky Linux containers
+        if: success() || failure()
+        run: |
+          docker pull -q rockylinux:9
+          tools/libemfor-package-test.sh

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Packages of the client library.** `packages/build.sh` also builds
+  `libemfor` as a deb and an rpm for running (`libemfor0.8`, `libemfor`) and
+  for building against (`libemfor-dev`, `libemfor-devel`), with their own
+  license notices (`tools/third-party-notices.py --library`).
+  `tools/libemfor-package-test.sh` tests them in Debian 11 and Rocky Linux 9
+  containers; run on arm64 only so far. The builder image takes cargo-c and
+  rpm now, and takes Debian's packages from the main archive only: the
+  security updates of Debian 11, which is past its support, could no longer be
+  fetched.
+
 - **The deb has a test on a host, and the x86-64 packages a workflow.** New
   `tools/deb-host-test.sh` installs the deb on a Debian or Ubuntu machine with
   systemd (and purges it again: a test machine only) and checks install,

@@ -27,7 +27,7 @@ Change the current version to `X.Y.Z` in each of these:
 | `clients/perl/lib/Emfor.pm` | `our $VERSION` |
 | `clients/php/emfor.c` | `PHP_EMFOR_VERSION` |
 | `clients/go/README.md` | the `go get ...@vX.Y.Z` line |
-| `docs/manual/04-installing.md`, `docs/manual/09-clients*.md` and the same files in `docs/manual.zh_TW/` | every `vX.Y.Z` tag in an install command (`go get`, `git clone --branch`, `pip install`, the Cargo `tag`) and the deb and rpm file names; on the client pages also the release they describe, the `libemfor.so.X.Y` name and, on the Rust page, the `lmdb-master-sys` version of `Cargo.lock` |
+| `docs/manual/04-installing.md`, `docs/manual/09-clients*.md` and the same files in `docs/manual.zh_TW/` | every `vX.Y.Z` tag in an install command (`go get`, `git clone --branch`, `pip install`, the Cargo `tag`) and the deb and rpm file names; the deb name `libemfor0.Y` of the library in `04-installing.md`; on the client pages also the release they describe, the `libemfor.so.X.Y` name and, on the Rust page, the `lmdb-master-sys` version of `Cargo.lock` |
 | `README.md`, `02-quick-start.md` and `18-config-reference.md` in `docs/manual/` and `docs/manual.zh_TW/` | the release the manual and the key list describe, and the output of `emfor --version` |
 | `docs/compatibility.md`, `clients/python/README.md` | the `libemfor.so.X.Y` example (the Python one also `libemfor.X.Y.dylib`) |
 | `packages/freebsd/Makefile` | `DISTVERSION` |
@@ -255,8 +255,8 @@ the same Release:
 ```sh
 SIGN_KEY=<fingerprint> tools/sign-packages.sh sign
 tools/sign-packages.sh verify          # clean Debian and Rocky containers, public key only
-gh release upload vX.Y.Z packages/dist/emfor* packages/dist/SHA256SUMS* \
-  packages/dist/emfor-release.asc packages/dist/emfor-release.gpg
+gh release upload vX.Y.Z packages/dist/emfor_* packages/dist/emfor-[0-9]* packages/dist/libemfor* \
+  packages/dist/SHA256SUMS* packages/dist/emfor-release.asc packages/dist/emfor-release.gpg
 ```
 
 The key's fingerprint is published in `SECURITY.md` and in the manual, so that

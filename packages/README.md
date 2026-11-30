@@ -5,8 +5,9 @@ Packaging of emfor for the systems it is deployed on.
 | Directory | What |
 | --- | --- |
 | [`freebsd/`](freebsd/) | A copy of the FreeBSD port `net-mgmt/emfor`, which is in the ports tree; see its [README](freebsd/README.md). |
-| `deb/`, `rpm/`, `common/` | The deb and rpm packages: the maintainer scripts of each, and the files they share (the systemd unit, the packaged config, the `conf.d` README). The package metadata (name, assets, dependencies) is in `[package.metadata.deb]` and `[package.metadata.generate-rpm]` of [`crates/emfor-daemon/Cargo.toml`](../crates/emfor-daemon/Cargo.toml). |
-| `Dockerfile`, `build.sh` | The builder image and the script that builds both packages into `dist/`. |
+| `deb/`, `rpm/`, `common/` | The `emfor` deb and rpm: the maintainer scripts of each, and the files they share (the systemd unit, the packaged config, the `conf.d` README). Their metadata (name, assets, dependencies) is in `[package.metadata.deb]` and `[package.metadata.generate-rpm]` of [`crates/emfor-daemon/Cargo.toml`](../crates/emfor-daemon/Cargo.toml). |
+| `libemfor.sh`, `rpm/libemfor.spec` | The packages of `libemfor`, the C client library ([below](#the-libemfor-packages)). |
+| `Dockerfile`, `build.sh` | The builder image and the script that builds all the packages into `dist/`. |
 | `dist/` | The built `.deb` and `.rpm`. Build output: do not commit it. |
 | `notices/` | The license notices that go into both, written by `tools/third-party-notices.py`. Build output: do not commit it. |
 
@@ -17,13 +18,15 @@ packages/build.sh                        # for this machine's architecture
 PLATFORM=linux/amd64 packages/build.sh   # for another one (slow if emulated)
 ```
 
-It builds the image `emfor-packages` (Debian 11 with Rust, `cargo-deb` and
-`cargo-generate-rpm`), builds `emfor` and `emfor-check` in release mode with
+It builds the image `emfor-packages` (Debian 11 with Rust, `cargo-deb`,
+`cargo-generate-rpm`, `cargo-c` and `rpm`; again when an image of that name
+lacks one of the tools), builds `emfor` and `emfor-check` in release mode with
 `--locked`, and writes `dist/emfor_<version>-1_<arch>.deb` and
 `dist/emfor-<version>-1.<arch>.rpm`. The build container has glibc 2.31, so
 the binaries run on Debian 11 and later, Ubuntu 20.04 and later, and RHEL 9
 and its relatives (glibc 2.34). The version is the one in `Cargo.toml`.
-The packages that `build.sh` writes are not signed.
+It then builds [the `libemfor` packages](#the-libemfor-packages). The
+packages that `build.sh` writes are not signed.
 
 Before it makes the packages, `build.sh` runs
 [`tools/third-party-notices.py`](../tools/third-party-notices.py), which writes
@@ -36,6 +39,27 @@ file and the script does not name it, or when a file it expects in a bundled
 library has moved: after a dependency update that does that, look at the crate
 and change the lists at the top of the script. To run `cargo deb` or `cargo
 generate-rpm` by hand, run the script first.
+
+## The libemfor packages
+
+[`libemfor.sh`](libemfor.sh), which `build.sh` runs in its container, builds
+`libemfor` with cargo-c and writes to `dist/`:
+
+| deb | rpm | Holds |
+| --- | --- | --- |
+| `libemfor<soname version>_<version>-1_<arch>.deb` | `libemfor-<version>-1.<arch>.rpm` | The shared library (`libemfor.so.<soname version>`) and its license notices. |
+| `libemfor-dev_<version>-1_<arch>.deb` | `libemfor-devel-<version>-1.<arch>.rpm` | `emfor.h`, `libemfor.so` and `emfor.pc`, to build against the library. Needs the runtime package of the same version. |
+
+The soname version is `0.Y` for the releases `0.Y.Z`. It is part of the deb's
+name, so the libraries of two minor releases can be installed side by side; the
+rpm is named `libemfor` for all of them, so an upgrade to a new minor release
+removes the old library, and programs built against it have to be built again
+first. The static library is not packaged: it carries the symbols of the
+bundled LMDB. Neither package depends on `emfor`: install the daemon and the
+library from the same release.
+
+[`tools/libemfor-package-test.sh`](../tools/libemfor-package-test.sh) tests the
+four packages in Debian 11 and Rocky Linux 9 containers.
 
 ## Signing
 
@@ -118,6 +142,16 @@ systemd and SELinux enforcing and the `targeted` policy: the daemon is
 upgrade from 0.7.0 over a changed `emfor.toml` (whose packaged version had
 changed) kept the admin's file, wrote `emfor.toml.rpmnew`, restarted the
 daemon and downgraded back.
+
+The `libemfor` packages of 0.8.0 plus the changes not yet released were run
+by `tools/libemfor-package-test.sh` on arm64: in Debian 11 both debs install
+and verify, `clients/c/example.c` builds with `pkg-config` and gets a backend
+from a running daemon, it still runs without `libemfor-dev`, and removal
+leaves no library; in Rocky Linux 9.9 both rpms install and verify (the devel
+one without `pkg-config`, which that image lacks), the program built in Debian
+gets a backend, and removal leaves no library. **Not tested**: x86-64,
+building against the devel rpm, an upgrade between two releases of the
+library, and the other clients over the packaged library.
 
 **RHEL 8 and its relatives are not supported.** The packages are built with
 glibc 2.31 and `/usr/bin/emfor` needs symbols up to `GLIBC_2.30`; RHEL 8 has

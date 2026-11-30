@@ -29,6 +29,9 @@ $ PLATFORM=linux/amd64 packages/build.sh    # for another one (slow if emulated)
 The packages land in `packages/dist/` as `emfor_<version>-1_<arch>.deb` and
 `emfor-<version>-1.<arch>.rpm`.
 
+The same command builds the packages of `libemfor`, the C client library,
+which the hosts of [client programs](#client-libraries) need.
+
 The binaries are built against glibc 2.31, so they run on Debian 11 and later,
 Ubuntu 20.04 and later, and RHEL 9 and its relatives.
 
@@ -312,6 +315,28 @@ Every client reads the store through `libemfor`, built from
 [clients/rust](../../clients/rust/README.md) with
 [cargo-c](https://github.com/lu-zero/cargo-c). It contains emfor's own LMDB
 build; a system liblmdb cannot read the store.
+
+`packages/build.sh` builds it as packages too ([above](#packages-deb-and-rpm);
+not published, not signed):
+
+| What for | Debian, Ubuntu | RHEL and relatives |
+| --- | --- | --- |
+| To run a program that uses it (Python needs only this) | `libemfor0.8` | `libemfor` |
+| To build against it (C, Go, Perl, PHP) | `libemfor-dev` | `libemfor-devel` |
+
+```sh
+# apt install ./libemfor0.8_*.deb ./libemfor-dev_*.deb
+# dnf install ./libemfor-[0-9]*.rpm ./libemfor-devel-*.rpm
+```
+
+The deb's name carries the minor release, so the libraries of two minor
+releases can be installed side by side; the rpm's does not, so build your
+programs again before you upgrade it to a new minor release. The packages have
+no static library, and do not pull in the daemon. They have been tried in
+containers on arm64 only (Debian 11; Rocky Linux 9, without building against
+the devel rpm there).
+
+Or build and install it from the source:
 
 ```sh
 $ cargo install cargo-c

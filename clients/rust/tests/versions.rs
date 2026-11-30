@@ -155,7 +155,7 @@ fn docs_install_commands_name_the_release() {
     };
     let lmdb = locked_lmdb();
     // (text before a version, the version it must be)
-    let forms: [(&str, &str); 8] = [
+    let forms: [(&str, &str); 9] = [
         ("@v", version),
         ("--branch v", version),
         ("tag = \"v", version),
@@ -164,6 +164,8 @@ fn docs_install_commands_name_the_release() {
         ("--precise ", &lmdb),
         ("libemfor.so.", &soname),
         ("libemfor.", &soname),
+        // The deb of the library: libemfor0.Y, with the minor version.
+        ("libemfor0.", env!("CARGO_PKG_VERSION_MINOR")),
     ];
 
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -181,7 +183,7 @@ fn docs_install_commands_name_the_release() {
     }
     files.sort();
 
-    let mut found = [0; 8];
+    let mut found = [0; 9];
     let mut wrong = Vec::new();
     for file in &files {
         let text = std::fs::read_to_string(format!("{root}/{file}")).unwrap();
