@@ -7,8 +7,8 @@
   for building against (`libemfor-dev`, `libemfor-devel`), with their own
   license notices (`tools/third-party-notices.py --library`).
   `tools/libemfor-package-test.sh` tests them in Debian 11 and Rocky Linux 9
-  containers; run on arm64 only so far. The builder image takes cargo-c and
-  rpm now, and takes Debian's packages from the main archive only: the
+  containers; it passed on arm64 and x86-64. The builder image takes cargo-c
+  and rpm now, and takes Debian's packages from the main archive only: the
   security updates of Debian 11, which is past its support, could no longer be
   fetched.
 
@@ -18,8 +18,9 @@
   reload, restart, a killed daemon, `dpkg -V`, removal, purge, and with the
   previous deb an upgrade and a downgrade. It passed on Ubuntu 24.04 arm64
   with 0.8.0, upgrading from 0.7.1. The new Packages workflow, started by hand,
-  is to build the packages on x86-64 and run it and `tools/rpm-release-test.sh`
-  there (RELEASING.md); it has not run yet.
+  builds the packages on x86-64 and runs it, `tools/rpm-release-test.sh` and
+  `tools/libemfor-package-test.sh` there (RELEASING.md). All passed on
+  2026-11-30; the upgrades were between two builds that both carry 0.8.0-1.
 
 - **A recipe for anycast with ExaBGP.** `examples/exabgp/emfor-exabgp.sh` runs
   under ExaBGP and announces an address with BGP only while an emfor service of

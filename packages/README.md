@@ -136,25 +136,33 @@ by `tools/deb-host-test.sh` on Ubuntu 24.04.5 arm64 in a virtual machine
 with its own systemd (255) and journal: install (enabled and started),
 reload, restart, a killed daemon, `dpkg -V`, removal, purge, an upgrade from
 0.7.1 over a changed `emfor.toml` (kept, the daemon restarted, the state
-history too) and a downgrade back. **Not tested**: x86-64 packages (the
-Packages workflow is there for them and has not run yet), a physical
-machine, and other distributions than these. The rpm was also run (by hand,
-not with its script) on Rocky Linux 9.9 in a virtual machine with its own
-systemd and SELinux enforcing and the `targeted` policy: the daemon is
-`unconfined_service_t` and raised no denial (manual chapter 13), and an
-upgrade from 0.7.0 over a changed `emfor.toml` (whose packaged version had
-changed) kept the admin's file, wrote `emfor.toml.rpmnew`, restarted the
-daemon and downgraded back.
+history too) and a downgrade back. **Not tested**: a physical machine, and
+other distributions than the ones named in this section. The rpm was also run
+(by hand, not with its script) on Rocky Linux 9.9 in a virtual machine with its
+own systemd and SELinux enforcing and the `targeted` policy: the daemon is
+`unconfined_service_t` and raised no denial (manual chapter 13), and an upgrade
+from 0.7.0 over a changed `emfor.toml` (whose packaged version had changed)
+kept the admin's file, wrote `emfor.toml.rpmnew`, restarted the daemon and
+downgraded back.
+
+On x86-64 the Packages workflow ran the two scripts on 2026-11-30, on 0.8.0
+plus the changes not yet released: `tools/deb-host-test.sh` passed on the
+runner, a virtual machine with Ubuntu 26.04.1 and systemd 259, and
+`tools/rpm-release-test.sh` in a Rocky Linux 9 container, each with an upgrade
+from the packages built from the tag v0.8.0 and a downgrade back. Both builds
+carry the version 0.8.0-1, so neither was an upgrade between two version
+numbers, and the packaged `emfor.toml` was the same in both, so no `.rpmnew`
+was tested.
 
 The `libemfor` packages of 0.8.0 plus the changes not yet released were run
-by `tools/libemfor-package-test.sh` on arm64: in Debian 11 both debs install
-and verify, `clients/c/example.c` builds with `pkg-config` and gets a backend
-from a running daemon, it still runs without `libemfor-dev`, and removal
-leaves no library; in Rocky Linux 9.9 both rpms install and verify (the devel
-one without `pkg-config`, which that image lacks), the program built in Debian
-gets a backend, and removal leaves no library. **Not tested**: x86-64,
-building against the devel rpm, an upgrade between two releases of the
-library, and the other clients over the packaged library.
+by `tools/libemfor-package-test.sh` on arm64 and x86-64: in Debian 11 both
+debs install and verify, `clients/c/example.c` builds with `pkg-config` and
+gets a backend from a running daemon, it still runs without `libemfor-dev`, and
+removal leaves no library; in Rocky Linux 9.9 both rpms install and verify (the
+devel one without `pkg-config`, which that image lacks), the program built in
+Debian gets a backend, and removal leaves no library. **Not tested**: building
+against the devel rpm, an upgrade between two releases of the library, and the
+other clients over the packaged library.
 
 **RHEL 8 and its relatives are not supported.** The packages are built with
 glibc 2.31 and `/usr/bin/emfor` needs symbols up to `GLIBC_2.30`; RHEL 8 has

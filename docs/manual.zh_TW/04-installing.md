@@ -57,7 +57,7 @@ $ PLATFORM=linux/amd64 packages/build.sh    # 建其他架構（要模擬時很�
 
 **不支援 RHEL 8 與它的衍生版。** 執行檔需要 glibc 2.30，RHEL 8 只有 2.28；請用 RHEL 9 或更新（deb 則是 Debian 11 以上）。
 
-測試過的範圍：deb 與 rpm 在 arm64 上的 Debian 12 與 Rocky Linux 9 container 裡（安裝、移除、purge、在改過的設定上升級）、deb 在 Debian 12 container 裡以 systemd 252 當 PID 1 執行，以及 rpm 在 Rocky Linux 9 container 裡以 systemd 當 PID 1 執行（啟動、reload、停止、`rpm -V`、移除後重裝、從上一版升級再降回去）。在有自己 systemd 的 arm64 虛擬機器上：0.8.0 的 deb 在 Ubuntu 24.04 用 `tools/deb-host-test.sh` 測過（安裝、reload、重新啟動、強制結束後由 systemd 拉起、移除、purge、從 0.7.1 升級再降回去），rpm 在 SELinux enforcing 的 Rocky Linux 9.9 上跑過（啟動、檢查、reload，沒有拒絕）。deb 也在 AppArmor 啟用的 Ubuntu 24.04 上跑過（沒有拒絕），見[第 13 章](13-security.md#selinux-與-apparmor)。**沒有測試過**：在實體主機上執行、x86-64 套件、其他發行版。見 [packages/README.md](../../packages/README.md)。
+測試過的範圍：deb 與 rpm 在 arm64 上的 Debian 12 與 Rocky Linux 9 container 裡（安裝、移除、purge、在改過的設定上升級）、deb 在 Debian 12 container 裡以 systemd 252 當 PID 1 執行，以及 rpm 在 Rocky Linux 9 container 裡以 systemd 當 PID 1 執行（啟動、reload、停止、`rpm -V`、移除後重裝、從上一版升級再降回去）。在有自己 systemd 的 arm64 虛擬機器上：0.8.0 的 deb 在 Ubuntu 24.04 用 `tools/deb-host-test.sh` 測過（安裝、reload、重新啟動、強制結束後由 systemd 拉起、移除、purge、從 0.7.1 升級再降回去），rpm 在 SELinux enforcing 的 Rocky Linux 9.9 上跑過（啟動、檢查、reload，沒有拒絕）。deb 也在 AppArmor 啟用的 Ubuntu 24.04 上跑過（沒有拒絕），見[第 13 章](13-security.md#selinux-與-apparmor)。用 0.8.0 之後的原始碼建的套件，在 x86-64 上也測過：deb 在 Ubuntu 26.04 虛擬機器跑 `tools/deb-host-test.sh`，rpm 在 Rocky Linux 9 container 跑 `tools/rpm-release-test.sh`，兩邊都從 0.8.0 建的套件升級過再降回去（版本號都是 0.8.0，所以不算跨版本升級）。**沒有測試過**：在實體主機上執行、其他發行版。見 [packages/README.md](../../packages/README.md)。
 
 ## 沒有網路的環境
 
@@ -240,7 +240,7 @@ module [nix/module.nix](../../nix/module.nix) 會用 Nix 的設定寫出 `emfor.
 # dnf install ./libemfor-[0-9]*.rpm ./libemfor-devel-*.rpm
 ```
 
-deb 的套件名稱帶有 minor 版號，所以兩個 minor 版本的函式庫可以同時安裝；rpm 的名稱沒有，所以升到新的 minor 版本之前，要先把你的程式重新建置。套件裡沒有 static library，也不會把 daemon 一起裝進來。目前只在 arm64 的 container 裡試過（Debian 11；Rocky Linux 9，但沒有在上面用 devel rpm 建置程式）。
+deb 的套件名稱帶有 minor 版號，所以兩個 minor 版本的函式庫可以同時安裝；rpm 的名稱沒有，所以升到新的 minor 版本之前，要先把你的程式重新建置。套件裡沒有 static library，也不會把 daemon 一起裝進來。這些套件在 arm64 和 x86-64 的 container 裡試過（Debian 11；Rocky Linux 9，但沒有在上面用 devel rpm 建置程式）。
 
 也可以從原始碼建置、安裝：
 
