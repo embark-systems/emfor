@@ -224,7 +224,9 @@ These are open and stated elsewhere; this page only collects them.
   check now reads the pages from the file. This covers only damage that is in the
   file when the daemon starts, and not damage that looks valid. On FreeBSD 15.1
   (arm64) the same trials ended none (375 damaged stores), and on macOS
-  (Apple silicon, 16 KiB pages) none of 158. Not tested: whether systemd
-  restarts into the same crash, other systems, and what a real power loss
+  (Apple silicon, 16 KiB pages) none of 158. Under systemd on Rocky
+  Linux 9 the old daemon was restarted into the same crash until the unit
+  failed, and with the check the first start moved the store aside and the
+  unit stayed active. Not tested: other systems and what a real power loss
   leaves. `docs/deploy/daemon.md` says what to do.
 - No penetration test and no DAST.
