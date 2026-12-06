@@ -52,6 +52,7 @@ fn call(name: &str, key: Option<&str>) -> Result<String, (String, String)> {
 // spectra-scenario: client-lookup / C status values
 // spectra-scenario: client-lookup / C status values / C status mapping
 // spectra-scenario: client-lookup / Client passes the shared cases
+// spectra-scenario: client-lookup / Truncated store fails instead of crashing
 #[test]
 fn conformance_and_status_mapping_through_the_c_api() {
     let dir = tempfile::tempdir().unwrap();
@@ -198,6 +199,37 @@ fn conformance_and_status_mapping_through_the_c_api() {
         c_lookup(Some("api.svc.emfor"), None, 64).0,
         emfor_status::EMFOR_INCOMPATIBLE
     );
+
+    // A store cut short by its last page, and a file that is not LMDB: the C
+    // status is UNAVAILABLE and the message says why, as through the Rust API.
+    let path = dir.path().join("short.mdb");
+    emfor_fixture::write_store(&support::store_json(), 3000, emfor_fixture::now_ms(), &path)
+        .unwrap();
+    // LMDB's page size is the system's.
+    // SAFETY: sysconf has no preconditions.
+    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap();
+    let len = std::fs::metadata(&path).unwrap().len();
+    assert!(len >= 3 * page, "a data page after the two meta pages");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(len - page)
+        .unwrap();
+    use_store(&path, "3s");
+    assert_eq!(
+        c_lookup(Some("api.svc.emfor"), None, 64).0,
+        emfor_status::EMFOR_UNAVAILABLE
+    );
+    assert!(cstr(emfor_last_error()).contains("truncated"));
+    let path = dir.path().join("garbage.mdb");
+    std::fs::write(&path, vec![0x5a_u8; 4 * 16384]).unwrap();
+    use_store(&path, "3s");
+    assert_eq!(
+        c_lookup(Some("api.svc.emfor"), None, 64).0,
+        emfor_status::EMFOR_UNAVAILABLE
+    );
+    assert!(cstr(emfor_last_error()).contains("same emfor release"));
 
     // Closed service, all down.
     let mut store = support::store_json();
