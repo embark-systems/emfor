@@ -11,7 +11,10 @@ more seconds (default 5; it commits at least once a second). Three kinds of
 damage, each applied to every data page in turn: the page zeroed, the page
 random, one byte of its first 40 changed. A trial is "survived" when the
 daemon is still running at the end and ends 0 on SIGTERM; otherwise it is
-"ended by signal N" or "exited, status N". Needs a release build (LMDB's
+"ended by signal N" or "exited, status N". With EMFOR_RESTART=1 a daemon that ended is started again
+on the same file, as systemd does after 2 seconds, and the label says how that
+start went: "restart set the store aside", "restart kept the store" or
+"restart ended by signal N". Needs a release build (LMDB's
 assertions are compiled out there). Exits 0 whatever the counts: this
 measures, it does not gate.
 """
@@ -40,22 +43,15 @@ def clean():
             os.remove(STORE + s)
 
 
-def trial(damage):
-    """damage(fd) is applied once the daemon has started. Returns a label."""
-    clean()
+def start():
     log = open(f"{W}/d.log", "w")
-    p = subprocess.Popen([EXE, "server", "--config", CFG], stdout=log, stderr=subprocess.STDOUT)
-    t0 = time.time()
-    while "emfor started" not in open(f"{W}/d.log").read():
-        if p.poll() is not None or time.time() - t0 > 30:
-            return f"did not start, status {p.poll()}"
-        time.sleep(0.01)
-    time.sleep(0.3)
-    fd = os.open(STORE, os.O_RDWR)
-    damage(fd)
-    os.close(fd)
+    return subprocess.Popen([EXE, "server", "--config", CFG], stdout=log, stderr=subprocess.STDOUT)
+
+
+def watch(p, secs):
+    """Wait secs or until p ends; stop it with SIGTERM. Returns a label."""
     t1 = time.time()
-    while time.time() - t1 < SECS and p.poll() is None:
+    while time.time() - t1 < secs and p.poll() is None:
         time.sleep(0.01)
     rc = p.poll()
     if rc is None:
@@ -68,6 +64,28 @@ def trial(damage):
             return "did not stop on SIGTERM"
         return "survived" if rc == 0 else f"SIGTERM status {rc}"
     return f"ended by signal {-rc}" if rc < 0 else f"exited, status {rc}"
+
+
+def trial(damage):
+    """damage(fd) is applied once the daemon has started. Returns a label."""
+    clean()
+    p = start()
+    t0 = time.time()
+    while "emfor started" not in open(f"{W}/d.log").read():
+        if p.poll() is not None or time.time() - t0 > 30:
+            return f"did not start, status {p.poll()}"
+        time.sleep(0.01)
+    time.sleep(0.3)
+    fd = os.open(STORE, os.O_RDWR)
+    damage(fd)
+    os.close(fd)
+    r = watch(p, SECS)
+    if os.environ.get("EMFOR_RESTART") == "1" and r.startswith(("ended", "exited")):
+        r2 = watch(start(), SECS)
+        if r2 == "survived":
+            r2 = "set the store aside" if os.path.exists(STORE + ".corrupt") else "kept the store"
+        r = f"{r}; restart {r2}"
+    return r
 
 
 shutil.rmtree(W, ignore_errors=True)
