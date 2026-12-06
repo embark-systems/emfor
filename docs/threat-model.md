@@ -207,4 +207,15 @@ These are open and stated elsewhere; this page only collects them.
   file. With the default modes only the daemon's user can write the store
   file, so this is a fault of the disk or of an operator, not an attack
   (`SECURITY.md`; the client guarantee is in the `client-lookup` spec).
+  The daemon has the same gap: it moves a store aside only for damage that
+  LMDB reports. In the same kind of test on the daemon (a release build, 74
+  pages, one page at a time, 3 seconds of run time each), 71 of 216 starts
+  ended in `SIGSEGV` (64) or `SIGBUS` (7): 22 of 72 with a page of random
+  bytes, 36 of 72 with a page of zero bytes, 13 of 72 with a changed byte in
+  a page header. A debug build stops on an LMDB assertion (`SIGABRT`)
+  instead. Zero bytes from some page to the end of the file (18 cases) were
+  moved aside every time. Some of the starts that were running after 3
+  seconds may not have read the damaged page yet. Not tested: whether
+  systemd restarts into the same crash, other platforms, and what a real
+  power loss leaves. `docs/deploy/daemon.md` says what to do.
 - No penetration test and no DAST.
