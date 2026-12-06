@@ -222,7 +222,7 @@ These are open and stated elsewhere; this page only collects them.
   earlier ones left one crash in 75 to 225 trials, the last a changed node
   pointer in a free-list page that no exercise of LMDB found reliably, so the
   check now reads the pages from the file. This covers only damage that is in the
-  file when the daemon starts, and not damage that looks valid. On FreeBSD 15.1
+  file when the daemon starts, and not damage that looks valid; a page overwritten while the daemon ran ended it in 11 of 150 trials with random bytes or a changed header byte, and in none of 75 with zero bytes (Linux arm64, `tools/store-damage-running.py`). On FreeBSD 15.1
   (arm64) the same trials ended none (375 damaged stores), and on macOS
   (Apple silicon, 16 KiB pages) none of 158. Under systemd on Rocky
   Linux 9 the old daemon was restarted into the same crash until the unit
