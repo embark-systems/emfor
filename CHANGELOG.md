@@ -23,6 +23,13 @@
   log lines of its own. The error is now cut to 200 characters and written with
   escapes as well.
 
+- **A `grpc` check that times out ends its connection task.** The task that
+  runs the HTTP/2 connection was ended only when the call finished; when the
+  check's timeout dropped the call first, the task was only detached and lived
+  as long as the connection did. A backend that stops reading could keep it,
+  and its file descriptor, after each timed-out check (found by reading the
+  code; no run showed a leak).
+
 - **`sha2` 0.11.3 instead of 0.11.2.** 0.8.1 is built with `sha2` 0.11.2,
   which its authors yanked from crates.io on 2026-11-25 (0.11.3 is the fix; the
   changelog of `sha2` does not give a reason for the yank). The 0.11.3 fixes

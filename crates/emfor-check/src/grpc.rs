@@ -167,6 +167,17 @@ struct Response {
     trailers: Option<HeaderMap>,
 }
 
+/// Ends the task when dropped. A dropped `JoinHandle` only detaches the task,
+/// which then lives as long as the connection does: a backend that stops
+/// reading can keep it, and its file descriptor, after a timed-out check.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Send the health check on a new HTTP/2 connection and judge the answer.
 async fn call<S>(io: S, scheme: &str, authority: &str, service: &str) -> CheckOutcome
 where
@@ -177,10 +188,10 @@ where
         Err(e) => return http2_error(e),
     };
     // The connection runs beside the request; it is dropped (and the TCP
-    // connection closed) when this check ends.
-    let driver = tokio::spawn(connection);
+    // connection closed) when this check ends, also when the caller's
+    // timeout drops this future before the exchange is over.
+    let _driver = AbortOnDrop(tokio::spawn(connection));
     let result = exchange(client, scheme, authority, service).await;
-    driver.abort();
     match result {
         Ok(response) => judge(&response),
         Err(outcome) => outcome,
@@ -696,6 +707,29 @@ mod tests {
     }
 
     // spectra-scenario: network-checks / gRPC defaults
+    /// The guard ends the task it holds when it is dropped, which a bare
+    /// `JoinHandle` does not (it detaches the task).
+    #[tokio::test]
+    async fn abort_on_drop_ends_the_task() {
+        let marker = Arc::new(());
+        let held = Arc::clone(&marker);
+        let task = tokio::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(Arc::strong_count(&marker), 2, "the task is running");
+        drop(AbortOnDrop(task));
+        let ended = async {
+            while Arc::strong_count(&marker) > 1 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), ended)
+            .await
+            .expect("the task kept running after the guard was dropped");
+    }
+
     #[tokio::test]
     async fn sends_the_health_request() {
         let (addr, seen) = fake_server(ok(&[0x08, 0x01]), None).await;
