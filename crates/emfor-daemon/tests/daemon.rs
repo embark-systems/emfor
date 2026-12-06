@@ -186,6 +186,96 @@ fn damaged_store_is_replaced_at_start() {
     assert!(err.contains("is damaged") && err.contains(&store), "{err}");
 }
 
+/// How one data page of a store is damaged in
+/// [`damaged_data_page_does_not_end_the_daemon`].
+#[derive(Clone, Copy, Debug)]
+enum PageDamage {
+    Random,
+    Zero,
+    HeaderByte,
+}
+
+/// Damage page `k` of `bytes` in place.
+fn damage_page(bytes: &mut [u8], page: usize, k: usize, how: PageDamage) {
+    let p = &mut bytes[k * page..(k + 1) * page];
+    match how {
+        PageDamage::Random => {
+            // A small deterministic generator: no new dependency for test data.
+            let mut x = 0x9E37_79B9_7F4A_7C15_u64 ^ k as u64;
+            for b in p.iter_mut() {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                *b = x as u8;
+            }
+        }
+        PageDamage::Zero => p.fill(0),
+        // Byte 12 is the low byte of `mp_lower` in LMDB's page header.
+        PageDamage::HeaderByte => p[12] ^= 0xff,
+    }
+}
+
+/// Spec "Damaged store is replaced at start": one data page of a good store
+/// is damaged in a way LMDB does not always report (it then ends the process
+/// with `SIGSEGV` or `SIGBUS`). The daemon must start every time; a store the
+/// check calls damaged is moved aside, any other is kept.
+// spectra-scenario: state-store / Data page overwritten with random bytes
+// spectra-scenario: state-store / Data page overwritten with zero bytes
+// spectra-scenario: state-store / One byte of a page header changed
+// spectra-scenario: state-store / Intact store is kept
+#[test]
+fn damaged_data_page_does_not_end_the_daemon() {
+    let mut services = String::new();
+    for i in 0..60 {
+        services.push_str(&tcp_service(&format!("s{i:03}.svc.emfor"), "127.0.0.1:1"));
+    }
+    let mut d = Daemon::start(&services);
+    let (path, page) = {
+        let r = Reader::open(&d.store());
+        wait_for(|| r.service("s059.svc.emfor").is_some());
+        (
+            d.store(),
+            u64::from(r.env.unnamed_database_stat().page_size) as usize,
+        )
+    };
+    // Keep the directory: `stop` would remove it.
+    let _dir = std::mem::replace(&mut d.dir, tempfile::tempdir().unwrap());
+    let (code, err) = d.stop();
+    assert_eq!(code, 0, "{err}");
+    let good = std::fs::read(&path).unwrap();
+    let pages = good.len() / page;
+    assert!(pages > 6, "the test store has several data pages: {pages}");
+
+    let mut moved = [0usize; 3];
+    for (m, how) in [PageDamage::Random, PageDamage::Zero, PageDamage::HeaderByte]
+        .into_iter()
+        .enumerate()
+    {
+        for k in 2..pages {
+            let mut bytes = good.clone();
+            damage_page(&mut bytes, page, k, how);
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("state.mdb"), &bytes).unwrap();
+            let corrupt = dir.path().join("state.mdb.corrupt");
+            let mut d = Daemon::start_in(dir, &services, &[]);
+            wait_for(|| d.log().contains("emfor started") || !d.running());
+            if !d.running() {
+                let (code, log) = d.wait();
+                panic!("{how:?} page {k}: the daemon ended with {code} (-1: a signal): {log}");
+            }
+            if corrupt.exists() {
+                moved[m] += 1;
+                assert_eq!(std::fs::read(&corrupt).unwrap(), bytes, "{how:?} page {k}");
+                assert!(d.log().contains("is damaged"), "{how:?} page {k}");
+            }
+            let (code, err) = d.stop();
+            assert_eq!(code, 0, "{how:?} page {k}: {err}");
+        }
+    }
+    // Not every damaged page is read at start, but some are.
+    assert!(moved[1] > 0, "no zeroed page was moved aside: {moved:?}");
+}
+
 /// Spec "Reasons are bounded and printable": an escape sequence from a
 /// check script reaches the store only escaped.
 // spectra-scenario: health-checking / Escape sequence from a backend

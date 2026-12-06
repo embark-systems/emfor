@@ -70,6 +70,14 @@ boundary and where the defenses are.
   no authentication. Exposing them to other hosts is the operator's choice;
   firewall them to the clients that need them. Remote crashes, memory
   growth or amplification through either are vulnerabilities.
+- **The daemon** checks an existing store before it starts any thread (the
+  pages of the file, then a child process that opens it and rewrites it on a
+  copy) and moves a damaged one aside. This covers only damage already in the
+  file at start; a page damaged while the daemon runs can still end it with
+  `SIGSEGV` or `SIGBUS`, and a page whose old content looks valid is not
+  found. As with clients, a crash that needs a damaged store file is not a
+  vulnerability; one that a user without write access to the store can cause
+  is.
 - **Clients** must not crash, panic or abort the application on a store
   that LMDB reports as damaged or that is shorter than its meta page
   records: that ends in one of the four error codes. A store whose data

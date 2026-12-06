@@ -207,15 +207,22 @@ These are open and stated elsewhere; this page only collects them.
   file. With the default modes only the daemon's user can write the store
   file, so this is a fault of the disk or of an operator, not an attack
   (`SECURITY.md`; the client guarantee is in the `client-lookup` spec).
-  The daemon has the same gap: it moves a store aside only for damage that
-  LMDB reports. In the same kind of test on the daemon (a release build, 74
-  pages, one page at a time, 3 seconds of run time each), 71 of 216 starts
-  ended in `SIGSEGV` (64) or `SIGBUS` (7): 22 of 72 with a page of random
-  bytes, 36 of 72 with a page of zero bytes, 13 of 72 with a changed byte in
-  a page header. A debug build stops on an LMDB assertion (`SIGABRT`)
-  instead. Zero bytes from some page to the end of the file (18 cases) were
-  moved aside every time. Some of the starts that were running after 3
-  seconds may not have read the damaged page yet. Not tested: whether
-  systemd restarts into the same crash, other platforms, and what a real
-  power loss leaves. `docs/deploy/daemon.md` says what to do.
+  The daemon had the same gap: in the same kind of test on the daemon (a
+  release build, 74 pages, one page at a time, 3 seconds of run time each),
+  71 of 216 starts ended in `SIGSEGV` (64) or `SIGBUS` (7): 22 of 72 with a
+  page of random bytes, 36 of 72 with a page of zero bytes, 13 of 72 with a
+  changed byte in a page header. A debug build stops on an LMDB assertion
+  (`SIGABRT`) instead. The daemon now checks an existing store in a child
+  process before it starts any thread and moves it aside when the child dies
+  or LMDB reports damage (`state-store` spec, "Damaged store is replaced at
+  start"). The same test with the check (`tools/docker-store-damage.sh`):
+  0 of 75 starts with a page of random bytes, 0 of 75 with zero bytes and 0
+  of 225 with a changed header byte on a 77-page store, and none of 141 of
+  each on a 143-page store of another shape. It took four versions: the
+  earlier ones left one crash in 75 to 225 trials, the last a changed node
+  pointer in a free-list page that no exercise of LMDB found reliably, so the
+  check now reads the pages from the file. This covers only damage that is in the
+  file when the daemon starts, and not damage that looks valid. Not tested:
+  whether systemd restarts into the same crash, other platforms, and what a
+  real power loss leaves. `docs/deploy/daemon.md` says what to do.
 - No penetration test and no DAST.

@@ -102,6 +102,9 @@ pub fn main() -> ExitCode {
         Some(Command::CheckConfig { show }) => (true, *show),
         Some(Command::Server) => (false, false),
     };
+    if !check_only {
+        verify_store_before_start(&cli.config);
+    }
     // Loading a config starts plugins, so the runtime comes first.
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(r) => r,
@@ -115,6 +118,25 @@ pub fn main() -> ExitCode {
     // on a blocking thread, waiting up to 5s per plugin; do not wait for it.
     runtime.shutdown_timeout(Duration::from_secs(1));
     code
+}
+
+/// Check an existing store in a child process before any thread exists, so a
+/// damaged page that LMDB does not report ends only the child. A store that
+/// fails is moved aside by `Store::open`, under the writer lock. Anything
+/// that stops the check (no readable `[store]`, no file) leaves the start as
+/// it was: those are reported where they always were.
+fn verify_store_before_start(config_path: &Path) {
+    let Ok(store) = crate::config::load_store(config_path) else {
+        return;
+    };
+    if !store.path.exists() {
+        return;
+    }
+    if let crate::store::Verdict::Damaged(why) =
+        crate::store::verify_existing(&store, crate::store::VERIFY_LIMIT)
+    {
+        crate::store::record_pre_start_damage(store.path, why);
+    }
 }
 
 async fn start(config_path: PathBuf, check_only: bool, show: bool) -> ExitCode {
@@ -1034,6 +1056,26 @@ async fn load(
 
 #[cfg(test)]
 mod tests {
+    // spectra-scenario: state-store / Missing store skips verification
+    #[test]
+    fn missing_store_is_not_checked_or_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("state.mdb");
+        let config = dir.path().join("emfor.toml");
+        std::fs::write(
+            &config,
+            format!("[store]\npath = \"{}\"\n", store.display()),
+        )
+        .unwrap();
+        verify_store_before_start(&config);
+        // A verification child opens the path and would create the store.
+        assert!(!store.exists());
+        assert!(!dir.path().join("state.mdb-lock").exists());
+        assert!(!dir.path().join("state.mdb.verify").exists());
+        // An unreadable config is left to the usual start-up error.
+        verify_store_before_start(&dir.path().join("nope.toml"));
+    }
+
     use super::*;
     use crate::checker::Registry;
 

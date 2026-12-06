@@ -13,11 +13,16 @@ use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, Permissions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use heed::types::{Bytes, DecodeIgnore, Str};
 use heed::{CommitOrAbort, Database, Env, EnvFlags, EnvOpenOptions, RwTxn, WithoutTls};
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
+use nix::sys::signal::{Signal, kill};
+use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+use nix::unistd::{ForkResult, fork};
 
 use crate::config::StoreConfig;
 
@@ -102,6 +107,213 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Exit status of the verification child when LMDB reported damage.
+const DAMAGED_EXIT: i32 = 3;
+
+/// How long the verification child may take before it is taken for damaged
+/// (a damaged page can also make LMDB loop), plus one second per 20 MiB of
+/// the file. The check of an 8000-backend
+/// store took a few milliseconds at most (docs/deploy/daemon.md).
+pub const VERIFY_LIMIT: Duration = Duration::from_secs(10);
+
+/// What [`verify_existing`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// The child opened and read the whole store, or ended with an error that
+    /// is not damage (left to [`Store::open`] to report), or could not be
+    /// started at all.
+    Intact,
+    /// The child reported damage, was ended by a signal, or did not finish in
+    /// time. The text names which.
+    Damaged(String),
+}
+
+/// A damaged store found by [`verify_existing`], applied by [`Store::open`]
+/// once it holds the writer lock.
+static PRE_START_DAMAGE: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+
+/// Remember that the store at `path` failed [`verify_existing`] for `why`.
+pub fn record_pre_start_damage(path: PathBuf, why: String) {
+    PRE_START_DAMAGE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path, why);
+}
+
+fn take_pre_start_damage(path: &Path) -> Option<String> {
+    PRE_START_DAMAGE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(path)
+}
+
+/// How many times [`exercise_on_copy`] rewrites every prefix.
+const EXERCISE_ROUNDS: usize = 3;
+
+/// How many small commits follow them.
+const EXERCISE_SMALL_COMMITS: usize = 40;
+
+/// Make what the daemon's commits make LMDB do, on a copy of the store so
+/// that the file itself is never written: per key prefix, a commit that
+/// deletes every key under the prefix and puts them back (as the daemon does
+/// with `svc/` at start), a few times over, so that each commit takes pages
+/// from the free list the last one filled; then many small commits, as the
+/// heartbeat makes. `open_env` reads the tree but never the free list, and
+/// some damage ends the process only when a commit searches, deletes from or
+/// allocates for a page: an abandoned transaction, and a delete of the whole
+/// tree in one go, both missed damage that the daemon's own deletes hit (found
+/// by the release test in `tools/store-damage-test.py`).
+///
+/// Returns `Ok` when the copy cannot be made (no room, no permission): the
+/// check is then skipped, not failed.
+fn exercise_on_copy(cfg: &StoreConfig, opened: Opened) -> heed::Result<()> {
+    // Close the original before the copy is opened.
+    drop(opened);
+    let copy = suffixed(&cfg.path, ".verify");
+    let cleanup = |copy: &Path| {
+        let _ = std::fs::remove_file(copy);
+        let _ = std::fs::remove_file(lock_file_path(copy));
+    };
+    cleanup(&copy);
+    if std::fs::copy(&cfg.path, &copy).is_err() {
+        cleanup(&copy);
+        return Ok(());
+    }
+    let copy_cfg = StoreConfig {
+        path: copy.clone(),
+        sync: false,
+        ..cfg.clone()
+    };
+    let result = (|| -> heed::Result<()> {
+        let Ok(Opened { env, db, .. }) = open_env(&copy_cfg) else {
+            // `open_env` of the original passed; the copy fails only when it
+            // was taken while another daemon wrote. Not a verdict.
+            return Ok(());
+        };
+        let raw = db.remap_types::<Bytes, Bytes>();
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = {
+            let rtxn = env.read_txn()?;
+            raw.iter(&rtxn)?
+                .map(|item| item.map(|(k, v)| (k.to_vec(), v.to_vec())))
+                .collect::<heed::Result<_>>()?
+        };
+        // The daemon at start deletes every key under a prefix (`svc/`) and
+        // writes them again; a scan that deletes the whole tree in one go
+        // moves different bytes inside the pages (found by the release test
+        // in `tools/store-damage-test.py`). So: per prefix, one commit that
+        // deletes the prefix and puts its keys back, a few times over.
+        let mut prefixes: Vec<&[u8]> = pairs
+            .iter()
+            .map(|(k, _)| match k.iter().position(|&b| b == b'/') {
+                Some(n) => &k[..=n],
+                None => &k[..],
+            })
+            .collect();
+        // `pairs` is sorted by key, so equal prefixes are next to each other.
+        prefixes.dedup();
+        for _ in 0..EXERCISE_ROUNDS {
+            for prefix in &prefixes {
+                let mut txn = env.write_txn()?;
+                for (key, _) in pairs.iter().filter(|(k, _)| k.starts_with(prefix)) {
+                    raw.get(&txn, key)?;
+                }
+                {
+                    let mut range = raw
+                        .remap_data_type::<DecodeIgnore>()
+                        .prefix_iter_mut(&mut txn, prefix)?;
+                    while let Some(item) = range.next() {
+                        item?;
+                        // SAFETY: no reference into the database is held
+                        // across this call.
+                        unsafe { range.del_current()? };
+                    }
+                }
+                for (key, value) in pairs.iter().filter(|(k, _)| k.starts_with(prefix)) {
+                    raw.put(&mut txn, key, value)?;
+                }
+                txn.commit()?;
+            }
+        }
+        // Then many small commits, as the heartbeat makes: each frees the
+        // few pages it copied and takes some from the free list.
+        for i in 0..EXERCISE_SMALL_COMMITS {
+            let mut txn = env.write_txn()?;
+            let (key, value) = &pairs[i % pairs.len().max(1)];
+            raw.put(&mut txn, key, value)?;
+            raw.put(&mut txn, b"meta/heartbeat", i.to_string().as_bytes())?;
+            txn.commit()?;
+        }
+        Ok(())
+    })();
+    cleanup(&copy);
+    result
+}
+
+/// Check the pages of the existing store at `cfg.path` (see
+/// [`crate::store_pages`]), then open and read it in a forked child, so that
+/// a damaged page LMDB does not report (which ends the process with
+/// `SIGSEGV` or `SIGBUS`) ends only the child. The child runs [`open_env`],
+/// exactly what [`Store::open`] does next. It only reads: the file is never
+/// moved here, see [`Store::open`].
+///
+/// Must be called while the process has no other thread: the child then
+/// inherits no lock held by a thread that does not exist in it.
+pub fn verify_existing(cfg: &StoreConfig, limit: Duration) -> Verdict {
+    // The pages are read from the file, not through LMDB: nothing here can
+    // end the process, so no child is needed, and the verdict names the page.
+    if let Err(why) = crate::store_pages::check_file(&cfg.path) {
+        return Verdict::Damaged(why);
+    }
+    // SAFETY: the caller has no other thread (see above), so the child may
+    // allocate and take locks freely.
+    let pid = match unsafe { fork() } {
+        Ok(ForkResult::Child) => {
+            let code = match open_env(cfg) {
+                Err(e) if is_damage(&e) => DAMAGED_EXIT,
+                Ok(opened) => match exercise_on_copy(cfg, opened) {
+                    Err(e) if is_exercise_damage(&e) => DAMAGED_EXIT,
+                    _ => 0,
+                },
+                // Includes errors that are not damage, such as a permission
+                // error: `Store::open` reports those as it always did.
+                _ => 0,
+            };
+            // SAFETY: the child's whole job is done; skip atexit handlers
+            // and destructors that belong to the parent's state.
+            unsafe { libc::_exit(code) }
+        }
+        Ok(ForkResult::Parent { child }) => child,
+        Err(_) => return Verdict::Intact,
+    };
+    // A slow disk or a big store must not look like a loop: the limit grows
+    // with the file (the child copies it, then rewrites it several times),
+    // by one second per 20 MiB, which is slower than any disk in use.
+    let limit = limit
+        + Duration::from_secs(std::fs::metadata(&cfg.path).map_or(0, |m| m.len()) / (20 << 20));
+    let start = Instant::now();
+    loop {
+        match waitpid(pid, Some(WaitPidFlag::WNOHANG)) {
+            Ok(WaitStatus::StillAlive) => {}
+            Ok(WaitStatus::Exited(_, DAMAGED_EXIT)) => {
+                return Verdict::Damaged("LMDB reported damage".into());
+            }
+            Ok(WaitStatus::Exited(..)) => return Verdict::Intact,
+            Ok(WaitStatus::Signaled(_, sig, _)) => {
+                return Verdict::Damaged(format!("the check ended with {sig}"));
+            }
+            Ok(_) => {}
+            Err(Errno::EINTR) => continue,
+            Err(_) => return Verdict::Intact,
+        }
+        if start.elapsed() >= limit {
+            let _ = kill(pid, Signal::SIGKILL);
+            let _ = waitpid(pid, None);
+            return Verdict::Damaged(format!("the check did not finish in {limit:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 pub struct Store {
     env: Env<WithoutTls>,
     db: Database<'static, Str, Str>,
@@ -150,6 +362,20 @@ impl Store {
                 }
             })?;
 
+        // The check before start (see `verify_existing`) found the file
+        // damaged; only now, with the writer lock held, is it moved, so a
+        // store another daemon is using is never taken away.
+        if let Some(why) = take_pre_start_damage(&cfg.path) {
+            match set_aside(&cfg.path) {
+                Ok(corrupt) => tracing::warn!(
+                    "state store {} is damaged ({why}); moved it to {} and starting with an empty store",
+                    cfg.path.display(),
+                    corrupt.display()
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(&cfg.path)(e)),
+            }
+        }
         let Opened { env, db, data } = match open_env(cfg) {
             Err(e) if is_damage(&e) => {
                 let corrupt = set_aside(&cfg.path).map_err(io(&cfg.path))?;
@@ -360,15 +586,33 @@ fn pad(env: &Env<WithoutTls>, data: &File) -> heed::Result<()> {
 /// with `MDB_NOSYNC`. `MDB_INVALID` is also what a file that is not LMDB at
 /// all gives, which is why the file is moved aside, not deleted. A data
 /// file shorter than LMDB records it is damaged too.
-fn is_damage(e: &OpenError) -> bool {
+fn is_damage_error(e: &heed::Error) -> bool {
     use heed::MdbError;
     matches!(
         e,
-        OpenError::Truncated(_)
-            | OpenError::Lmdb(heed::Error::Mdb(
-                MdbError::Corrupted | MdbError::PageNotFound | MdbError::Invalid
-            ))
+        heed::Error::Mdb(MdbError::Corrupted | MdbError::PageNotFound | MdbError::Invalid)
     )
+}
+
+/// Whether an error from [`exercise_on_copy`] means the file is damaged.
+/// That code does only what is legal on any store, so every LMDB error is a
+/// sign of damage (damaged nodes give `MDB_INCOMPATIBLE`, `MDB_BAD_VALSIZE`
+/// and more besides the three [`is_damage_error`] names), except the ones
+/// that come from the environment: a map or transaction that is too small,
+/// too many readers.
+fn is_exercise_damage(e: &heed::Error) -> bool {
+    use heed::MdbError;
+    matches!(e, heed::Error::Mdb(m) if !matches!(
+        m,
+        MdbError::MapFull | MdbError::TxnFull | MdbError::ReadersFull | MdbError::MapResized
+    ))
+}
+
+fn is_damage(e: &OpenError) -> bool {
+    match e {
+        OpenError::Truncated(_) => true,
+        OpenError::Lmdb(e) => is_damage_error(e),
+    }
 }
 
 /// Move a damaged data file to `<path>.corrupt` (replacing an older one)
@@ -657,12 +901,29 @@ pub(crate) mod tests {
         assert!(logs_contain("state.mdb.corrupt"));
     }
 
+    // `verify_existing` forks, which is only safe in a process without other
+    // threads (the daemon at its start); the test harness has threads, so
+    // the damaged-page scenarios run the real binary: see
+    // `damaged_data_page_does_not_end_the_daemon` in tests/daemon.rs.
+
+    // spectra-scenario: state-store / Another daemon's store is not replaced
+    #[test]
+    fn pre_start_damage_is_not_applied_without_the_writer_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = cfg(dir.path());
+        let _running = Store::open(&c).unwrap();
+        record_pre_start_damage(c.path.clone(), "test".into());
+        assert!(matches!(Store::open(&c), Err(StoreError::Locked(_))));
+        assert!(!dir.path().join("state.mdb.corrupt").exists());
+        assert!(c.path.exists());
+    }
+
     /// Commit `i` of a workload after which LMDB leaves the file shorter
     /// than it records now and then: records of varying size added and
     /// deleted again in one transaction. LMDB does not write pages freed
     /// in the transaction that allocated them, yet counts them in its last
     /// page number.
-    fn churn(i: u64, txn: &mut RwTxn, db: &Database<Str, Str>) -> heed::Result<()> {
+    pub(crate) fn churn(i: u64, txn: &mut RwTxn, db: &Database<Str, Str>) -> heed::Result<()> {
         db.put(txn, "meta/heartbeat", &i.to_string())?;
         let n = 50 + i * 37 % 400;
         let size = 300 + (i * 13 % 3000) as usize;
@@ -686,7 +947,7 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    fn churn_cfg(dir: &Path) -> StoreConfig {
+    pub(crate) fn churn_cfg(dir: &Path) -> StoreConfig {
         StoreConfig {
             map_size: 64 << 20,
             ..cfg(dir)
