@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **`sha2` 0.11.3 instead of 0.11.2.** 0.8.1 is built with `sha2` 0.11.2,
+  which its authors yanked from crates.io on 2026-11-25 (0.11.3 is the fix; the
+  changelog of `sha2` does not give a reason for the yank). The 0.11.3 fixes
+  are for `aarch64` big-endian, an explicitly selected `aarch64-sha2` backend
+  and 32-bit RISC-V, none of which emfor builds or selects. emfor uses SHA-256
+  only (the `sha256=` of a read config file, the key derivation and MAC of peer
+  messages, the secret fingerprint, the quorum's service hash, the `mongodb`
+  check's SCRAM). A comparison of 0.11.2 and 0.11.3 on arm64 (604 input lengths
+  with the default and the soft backend, and 13 of them against `shasum`) found
+  no difference; the x86-64 `avx2` SHA-512 backend, which 0.11.2 changed, was
+  not run. Nothing to do for a 0.8.1 install.
+
+- **The plugin tests against real servers run every week.**
+  `tests/plugins/run.sh` is a job of the Integrations workflow now. Before, it
+  was run by hand when a change touched a plugin, and the last record of a run
+  before 0.8.1 was from 2026-11-15. It passed on 2026-12-06 (13 plugins), on
+  arm64 locally and on x86-64 in the workflow.
+
 ## 0.8.1 — 2026-11-30
 
 **Breaking: none.**
