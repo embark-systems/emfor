@@ -15,6 +15,14 @@
   (8000 backends: 32 ms against 38 ms to start). The check holds the writer lock, so a
   store that another daemon is using is left alone. The copy needs as much free
   space as the store. No new command or setting.
+- **An invalid plugin line is logged cut and escaped, error text included.**
+  The daemon quoted the first 200 characters of a stdout line that was not a
+  response, written with escapes, but added the parser's error as it was; for an
+  unknown `type` that error holds the whole value (up to the 65536-byte line
+  limit, with line feeds and text-direction controls), so a plugin could write
+  log lines of its own. The error is now cut to 200 characters and written with
+  escapes as well.
+
 - **`sha2` 0.11.3 instead of 0.11.2.** 0.8.1 is built with `sha2` 0.11.2,
   which its authors yanked from crates.io on 2026-11-25 (0.11.3 is the fix; the
   changelog of `sha2` does not give a reason for the yank). The 0.11.3 fixes

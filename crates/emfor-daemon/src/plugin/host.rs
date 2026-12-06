@@ -743,6 +743,17 @@ pub fn fuzz_line(line: &str) {
     route("fuzz", &pending, &mut LogLimit::new(), line);
 }
 
+/// The log text for a stdout line that is not a response. Both the line and
+/// the parser's error are the plugin's own text (an unknown `type` comes back
+/// in the error), so both are cut and written with escapes.
+fn invalid_line_message(name: &str, line: &str, error: &serde_json::Error) -> String {
+    format!(
+        "plugin {name}: ignoring invalid line {:?}: {}",
+        cut(line, 200),
+        escape_unprintable(&cut(&error.to_string(), 200))
+    )
+}
+
 /// Deliver one stdout line to the request waiting for it. Invalid lines are
 /// logged within `limit`.
 fn route(name: &str, pending: &Pending, limit: &mut LogLimit, line: &str) {
@@ -751,7 +762,7 @@ fn route(name: &str, pending: &Pending, limit: &mut LogLimit, line: &str) {
         Err(e) => {
             if limit.admit() {
                 limit.summarize(name, "invalid stdout");
-                tracing::warn!(plugin = %name, "plugin {name}: ignoring invalid line {:?}: {e}", cut(line, 200));
+                tracing::warn!(plugin = %name, "{}", invalid_line_message(name, line, &e));
             }
             return;
         }
@@ -996,6 +1007,24 @@ mod tests {
                 n => Err(format!("{n} summary lines")),
             }
         });
+    }
+
+    // spectra-scenario: checker-plugins / Long invalid stdout line
+    #[test]
+    fn the_parser_error_of_an_invalid_line_is_cut_and_escaped() {
+        // An unknown `type` comes back whole in the parser's error: 60000
+        // characters, a newline and a right-to-left override.
+        let line = format!(r#"{{"type":"a\nb\u202e{}"}}"#, "x".repeat(60_000));
+        let error = serde_json::from_str::<Response>(&line).unwrap_err();
+        assert!(error.to_string().contains('\n'), "{error}");
+        let text = invalid_line_message("p", &line, &error);
+        assert!(!text.contains('\n') && !text.contains('\u{202e}'), "{text}");
+        assert!(
+            text.chars().count() < 1000,
+            "{} chars",
+            text.chars().count()
+        );
+        assert!(text.starts_with("plugin p: ignoring invalid line "));
     }
 
     #[tokio::test(start_paused = true)]
