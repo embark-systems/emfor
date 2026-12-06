@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A peer group is the set of emfor daemons in one `site` that list each other in `[peers]`. Members authenticate every message, track which members are live, and notify each other when a backend fails so that the whole site rechecks it at once; each daemon still decides every backend's state from its own checks.
+A peer group is the set of emfor daemons in one `site` that list each other in `[peers]`. Members authenticate every message, track which members are live, and notify each other when a backend fails so that the whole site rechecks it at once. With three or more live members, the votes of a backend's assigned checkers can decide its state (two `down` votes make it `down`); without enough votes, and without a group, each daemon decides every backend's state from its own checks.
 
 ## Requirements
 
