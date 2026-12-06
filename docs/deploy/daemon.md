@@ -86,7 +86,7 @@ A power loss can leave a store that was not flushed damaged. When the daemon sta
 
 Never change the store in place (`cp` over it, `truncate`, `> state.mdb`): the daemon and every application read it through a memory map, and a file that becomes shorter while it is open ends each of them with `SIGBUS`. Write a replacement next to it and `mv` it over the path. Clients refuse a store that is already truncated when they open it (`UNAVAILABLE`, the message says `truncated`), and `emfor status` exits 2.
 
-Set `sync = true` to flush every commit before it completes, as emfor did before this setting existed. Commits run on a separate thread either way, so a slow disk does not hold up DNS answers, `/metrics` or the checks.
+Set `sync = true` to flush every commit before it completes, as emfor did before this setting existed. Commits run on a separate thread either way, so a slow disk does not hold up DNS answers, `/metrics` or the checks. Consider it on a host that can lose power or crash without a clean shutdown: LMDB documents that a store it flushes at every commit is not damaged by a crash of the host, while with `MDB_NOSYNC` it can be (see above, and what the daemon does with a damaged store). What it costs is the wait for the disk at each commit, and the stall described above; neither was measured here, and the claim about a flushed store is LMDB's, not something tested with emfor.
 
 ## Who can use the store
 
