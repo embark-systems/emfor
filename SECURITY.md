@@ -70,8 +70,16 @@ boundary and where the defenses are.
   no authentication. Exposing them to other hosts is the operator's choice;
   firewall them to the clients that need them. Remote crashes, memory
   growth or amplification through either are vulnerabilities.
-- **Clients** must never crash, panic or abort the application on any
-  store content; a malformed store must end in one of the four error codes.
+- **Clients** must not crash, panic or abort the application on a store
+  that LMDB reports as damaged or that is shorter than its meta page
+  records: that ends in one of the four error codes. A store whose data
+  pages were damaged before the client opened it, in a way LMDB does not
+  report (a disk fault, or a file that something other than emfor wrote),
+  can end the process with `SIGBUS`: the client checks the file length, not
+  the content of every page. With the default modes only the daemon's user
+  (and root) can write the store file, so a crash that needs a damaged
+  store file is not a vulnerability; one that a user without write access
+  to the store can cause is.
 
 ## Disclosure
 

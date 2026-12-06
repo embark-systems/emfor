@@ -39,7 +39,7 @@ directly through `libemfor` or a client wrapper, without a network call.
 | Other emfor daemons | Trusted only as far as the shared secret goes | Signed or encrypted UDP messages with results. |
 | Local users | Partly trusted | Read the store; write access to the lock file is needed to look up. |
 | DNS and `/metrics` clients | **Not trusted**, no authentication | Queries, HTTP requests. |
-| Store file contents | Not trusted by clients | A malformed store must end in an error code, not a crash. |
+| Store file contents | Not trusted by clients | Damage that LMDB reports, and a file shorter than its meta page records, end in an error code, not a crash. Data pages damaged in a way LMDB does not report can end the process with `SIGBUS` (see Known gaps). |
 
 ## Who may attack, and what they can try
 
@@ -175,7 +175,7 @@ because each can be intended. A config file that others can write is refused. Se
 | Hostile plugin lines | plugin host line limit | unit tests; fuzz target `plugin_line` |
 | DNS floods | `dns.rs` rate limit, TCP cap | unit tests; fuzz target `dns` |
 | Peer forgery and replay | `peers/crypto.rs`, `peers/group.rs` | unit tests; fuzz target `peers` |
-| Hostile store content | `libemfor` client | client tests; there is no fuzz target for the store |
+| Hostile store content | `libemfor` client | client tests (truncated, garbage and LMDB-reported damage); there is no fuzz target for the store, and damaged data pages under valid meta pages are a known gap |
 | Writable config or fragments | `config.rs` `read_trusted` | unit tests |
 | Credential files | `emfor-tls` bounded reader, `credential_warnings` | unit tests |
 | Unit sandbox | `packages/common/emfor.service` | `systemd-analyze security`, VM runs |
@@ -197,4 +197,14 @@ These are open and stated elsewhere; this page only collects them.
 - `tls` of database checks defaults to off; only a warning.
 - `MemoryDenyWriteExecute` is not on, because a plugin that generates code
   would fail.
+- A store whose data pages were damaged before the client opened it, with
+  valid meta pages, can end a lookup with `SIGBUS`: the client checks the
+  file length against the meta page, not the pages. Found by an experiment
+  on 2026-12-06 (Linux arm64, a 113-page store; random damage to one page at
+  a time, each read by 200 lookups): 8 of 333 trials ended in `SIGBUS`, 154
+  in an error code, and none returned a wrong address. The cause seen is a
+  larger page-header `mp_lower`, which makes LMDB read past the end of the
+  file. With the default modes only the daemon's user can write the store
+  file, so this is a fault of the disk or of an operator, not an attack
+  (`SECURITY.md`; the client guarantee is in the `client-lookup` spec).
 - No penetration test and no DAST.
