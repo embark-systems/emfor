@@ -136,8 +136,10 @@ Can capture, replay, modify, delay or forge messages.
 - Can try to place or replace files the daemon reads: the config, a fragment,
   a password file, a secret file. The daemon refuses config files that others
   can write, and reads credential files only if they are regular files of a
-  bounded size; the mode of credential files gives a warning (the owner is not
-  checked, except for the peer `secret_file`).
+  bounded size; the mode of a credential file named in a check's options
+  gives a warning (the owner is not checked). The peer `secret_file` is
+  stricter: it is refused when its owner is neither root nor the daemon's user,
+  when others can read it, or when group or others can write it.
 - Not covered: a user who can write the daemon's config or its plugin
   programs is the operator for emfor's purposes.
 
@@ -154,7 +156,9 @@ Can capture, replay, modify, delay or forge messages.
 
 emfor warns about the common ones: world-readable credential files and a
 password sent without TLS to a database check. It does not refuse them,
-because each can be intended. A config file that others can write is refused. See the manual, chapter 13.
+because each can be intended. The peer `secret_file` is the exception: a mode
+or owner that exposes it is refused. A config file that others can write is
+refused. See the manual, chapter 13.
 
 ## What is out of scope
 

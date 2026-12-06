@@ -1,11 +1,16 @@
 //! Peer group (spec peer-group): emfor daemons of one site that list each
 //! other in `[peers]` exchange authenticated UDP messages. Members send a
 //! heartbeat every second, and when a backend of theirs turns unhealthy they
-//! tell the others, which then recheck it at once. A message never changes a
-//! backend's state by itself; every daemon decides from its own checks.
+//! tell the others, which then recheck it at once. A `down` message only
+//! starts that recheck. The `result` messages of the assigned checkers of a
+//! backend are votes: two `down` votes make the combined result `down` whatever
+//! this daemon's own check says, and a daemon that is not an assigned checker
+//! may decide a check time by votes alone (spec peer-group, "Region verdict
+//! and combined result" and "Split checks"). Without enough votes, or without
+//! a peer group, every daemon decides from its own checks.
 //!
-//! One message is one datagram whose payload is a JSON object, in one of two
-//! formats. `EMP1`: the magic, a 32-byte HMAC-SHA256 tag over the magic and
+//! One message is one datagram whose payload is a JSON object, in one of four
+//! formats (`EMP4` is described in `crypto`). `EMP1`: the magic, a 32-byte HMAC-SHA256 tag over the magic and
 //! the payload, then the payload in plaintext. `EMP2`: the magic, a 12-byte
 //! random nonce, then the payload encrypted with ChaCha20-Poly1305 and its
 //! 16-byte tag, with the magic as additional data and a key derived from
@@ -14,7 +19,8 @@
 //! plaintext or encryption; when encrypting, each member is sent `EMP3`
 //! while the latest encrypted message accepted from it is `EMP3`, or `EMP2`
 //! with `"emp3": true` (which every `EMP2` this version sends has), and
-//! `EMP2` otherwise. All three are accepted.
+//! `EMP2` otherwise. `[peers] cipher` can pick `EMP4` (AES-256-GCM) for every
+//! member. All four are accepted.
 //!
 //! The parts: `wire` (messages and their JSON payload), `crypto`
 //! (secrets, their rotation, and the `EMP1`/`EMP2`/`EMP3` datagrams), `stats`
