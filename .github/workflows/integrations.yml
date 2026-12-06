@@ -8,7 +8,8 @@ name: Integrations
 # it with Caddy"), and the staged check for configuration management tools
 # ("Using a configuration management tool" in chapter 5), and Vector reading
 # the metrics and the JSON log ("Vector" in chapter 14), and ExaBGP announcing
-# an address while a service is healthy ("Anycast with ExaBGP" there). What
+# an address while a service is healthy ("Anycast with ExaBGP" there), and
+# the 13 `emfor-check` plugins against real servers (tests/plugins/run.sh). What
 # these tests can catch is a new nginx or HAProxy that behaves differently (the
 # images are the floating tags stable, mainline and lts), and a change in
 # emfor's answers. So they run once a week, not on every push (CI does that).
@@ -110,3 +111,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: tests/vector/run.sh
+
+  plugins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: tests/plugins/run.sh
