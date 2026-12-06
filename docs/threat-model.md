@@ -222,7 +222,8 @@ These are open and stated elsewhere; this page only collects them.
   earlier ones left one crash in 75 to 225 trials, the last a changed node
   pointer in a free-list page that no exercise of LMDB found reliably, so the
   check now reads the pages from the file. This covers only damage that is in the
-  file when the daemon starts, and not damage that looks valid. Not tested:
-  whether systemd restarts into the same crash, other platforms, and what a
-  real power loss leaves. `docs/deploy/daemon.md` says what to do.
+  file when the daemon starts, and not damage that looks valid. On FreeBSD 15.1
+  (arm64) the same trials ended none (375 damaged stores). Not tested:
+  whether systemd restarts into the same crash, macOS and other systems, and
+  what a real power loss leaves. `docs/deploy/daemon.md` says what to do.
 - No penetration test and no DAST.
