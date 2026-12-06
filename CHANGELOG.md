@@ -12,7 +12,8 @@
   reports, and the daemon starts with a new store. The same test then ended
   none of 375 starts (and none of 423 on a store of another shape). Only damage
   already in the file at start is covered. The check was not measurably slower
-  (8000 backends: 32 ms against 38 ms to start). The copy needs as much free
+  (8000 backends: 32 ms against 38 ms to start). The check holds the writer lock, so a
+  store that another daemon is using is left alone. The copy needs as much free
   space as the store. No new command or setting.
 - **`sha2` 0.11.3 instead of 0.11.2.** 0.8.1 is built with `sha2` 0.11.2,
   which its authors yanked from crates.io on 2026-11-25 (0.11.3 is the fix; the

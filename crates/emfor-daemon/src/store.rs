@@ -107,6 +107,35 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Take the exclusive `<path>.writer` lock, creating its file (mode 0600).
+/// [`StoreError::Locked`] when another process holds it.
+fn take_writer_lock(path: &Path) -> Result<Flock<File>, StoreError> {
+    let lock_path = writer_lock_path(path);
+    let io = |source| StoreError::Io {
+        path: lock_path.clone(),
+        source,
+    };
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)
+        .map_err(io)?;
+    // A lock file made by an older version follows the umask; tighten it.
+    // Best effort: a failure must not stop the start.
+    if let Err(e) = lock_file.set_permissions(Permissions::from_mode(0o600)) {
+        tracing::warn!("cannot set mode 0600 on {}: {e}", lock_path.display());
+    }
+    Flock::lock(lock_file, FlockArg::LockExclusiveNonblock).map_err(|(_, errno)| {
+        if errno == Errno::EWOULDBLOCK || errno == Errno::EAGAIN {
+            StoreError::Locked(lock_path.clone())
+        } else {
+            io(std::io::Error::from(errno))
+        }
+    })
+}
+
 /// Exit status of the verification child when LMDB reported damage.
 const DAMAGED_EXIT: i32 = 3;
 
@@ -236,10 +265,13 @@ fn exercise_on_copy(cfg: &StoreConfig, opened: Opened) -> heed::Result<()> {
         }
         // Then many small commits, as the heartbeat makes: each frees the
         // few pages it copied and takes some from the free list.
+        // A store without a key (made by a start that ended before it wrote
+        // one) has nothing to put back, but the heartbeat commits still run.
         for i in 0..EXERCISE_SMALL_COMMITS {
             let mut txn = env.write_txn()?;
-            let (key, value) = &pairs[i % pairs.len().max(1)];
-            raw.put(&mut txn, key, value)?;
+            if let Some((key, value)) = pairs.get(i % pairs.len().max(1)) {
+                raw.put(&mut txn, key, value)?;
+            }
             raw.put(&mut txn, b"meta/heartbeat", i.to_string().as_bytes())?;
             txn.commit()?;
         }
@@ -259,6 +291,15 @@ fn exercise_on_copy(cfg: &StoreConfig, opened: Opened) -> heed::Result<()> {
 /// Must be called while the process has no other thread: the child then
 /// inherits no lock held by a thread that does not exist in it.
 pub fn verify_existing(cfg: &StoreConfig, limit: Duration) -> Verdict {
+    // Only the process that holds the writer lock reads a store that nothing
+    // else is writing: with another daemon running, the pages (and the copy
+    // the child makes) can be half way between two commits and look damaged.
+    // That daemon's store is not ours to judge; `Store::open` refuses it
+    // with `Locked`. The lock is let go on return, before `Store::open`.
+    let _lock = match take_writer_lock(&cfg.path) {
+        Ok(lock) => lock,
+        Err(_) => return Verdict::Intact,
+    };
     // The pages are read from the file, not through LMDB: nothing here can
     // end the process, so no child is needed, and the verdict names the page.
     if let Err(why) = crate::store_pages::check_file(&cfg.path) {
@@ -337,30 +378,7 @@ impl Store {
             let path = path.to_path_buf();
             move |source| StoreError::Io { path, source }
         };
-        let lock_path = writer_lock_path(&cfg.path);
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(&lock_path)
-            .map_err(io(&lock_path))?;
-        // A lock file made by an older version follows the umask; tighten it.
-        // Best effort: a failure must not stop the start.
-        if let Err(e) = lock_file.set_permissions(Permissions::from_mode(0o600)) {
-            tracing::warn!("cannot set mode 0600 on {}: {e}", lock_path.display());
-        }
-        let writer_lock =
-            Flock::lock(lock_file, FlockArg::LockExclusiveNonblock).map_err(|(_, errno)| {
-                if errno == Errno::EWOULDBLOCK || errno == Errno::EAGAIN {
-                    StoreError::Locked(lock_path.clone())
-                } else {
-                    StoreError::Io {
-                        path: lock_path.clone(),
-                        source: std::io::Error::from(errno),
-                    }
-                }
-            })?;
+        let writer_lock = take_writer_lock(&cfg.path)?;
 
         // The check before start (see `verify_existing`) found the file
         // damaged; only now, with the writer lock held, is it moved, so a
@@ -916,6 +934,46 @@ pub(crate) mod tests {
         assert!(matches!(Store::open(&c), Err(StoreError::Locked(_))));
         assert!(!dir.path().join("state.mdb.corrupt").exists());
         assert!(c.path.exists());
+    }
+
+    // spectra-scenario: state-store / Another daemon's store is not replaced
+    #[test]
+    fn check_leaves_a_store_another_daemon_holds_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = churn_cfg(dir.path());
+        {
+            let store = Store::open(&c).unwrap();
+            for i in 0..20 {
+                store.write(|txn, db| churn(i, txn, db)).unwrap();
+            }
+        }
+        // Zero the first data page whose loss the page check finds.
+        let good = std::fs::read(&c.path).unwrap();
+        let ps = u32::from_le_bytes(good[40..44].try_into().unwrap()) as usize;
+        let damaged = (2..good.len() / ps).any(|k| {
+            let mut b = good.clone();
+            b[k * ps..(k + 1) * ps].fill(0);
+            std::fs::write(&c.path, &b).unwrap();
+            crate::store_pages::check_file(&c.path).is_err()
+        });
+        assert!(damaged, "no zeroed page was found damaged");
+        let running = take_writer_lock(&c.path).unwrap();
+        // With the lock held elsewhere the check returns before it forks (the
+        // test harness has threads), and does not judge the file.
+        assert_eq!(verify_existing(&c, VERIFY_LIMIT), Verdict::Intact);
+        assert!(c.path.exists());
+        drop(running);
+    }
+
+    #[test]
+    fn exercise_on_a_store_without_a_key_does_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = cfg(dir.path());
+        // A start that ended after it made the file and before it wrote a key.
+        drop(Store::open(&c).unwrap());
+        let opened = open_env(&c).unwrap();
+        exercise_on_copy(&c, opened).unwrap();
+        assert!(!suffixed(&c.path, ".verify").exists());
     }
 
     /// Commit `i` of a workload after which LMDB leaves the file shorter
