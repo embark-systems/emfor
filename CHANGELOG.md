@@ -34,7 +34,7 @@
   `serde_json` 1.0.154, for which RustSec published RUSTSEC-2026-0649, 0650 and
   0659, and with `serde` 1.0.229, which was yanked from crates.io. Also updated:
   `rustls` 0.23.49, `rcgen` 0.14.12, `tokio-postgres` 0.7.19,
-  `postgres-protocol` 0.6.13 and `postgres-types` 0.2.15.
+  `postgres-protocol` 0.6.13, `postgres-types` 0.2.15 and `rand` 0.10.5.
 
 - **`sha2` 0.11.3 instead of 0.11.2.** 0.8.1 is built with `sha2` 0.11.2,
   which its authors yanked from crates.io on 2026-11-25 (0.11.3 is the fix; the
