@@ -525,11 +525,17 @@ fn system_roots_der() -> Result<&'static Vec<CertificateDer<'static>>, TlsFailur
 fn system_roots() -> Result<Arc<RootCertStore>, TlsFailure> {
     static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
     let certs = system_roots_der()?;
-    Ok(Arc::clone(ROOTS.get_or_init(|| {
+    let roots = Arc::clone(ROOTS.get_or_init(|| {
         let mut roots = RootCertStore::empty();
         roots.add_parsable_certificates(certs.iter().cloned());
         Arc::new(roots)
-    })))
+    }));
+    if roots.is_empty() {
+        return Err(TlsFailure::local(
+            "tls: no usable system CA certificates found; set ca_file",
+        ));
+    }
+    Ok(roots)
 }
 
 /// `tls_verify = false`: accept any certificate, but still check the

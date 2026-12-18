@@ -208,11 +208,15 @@ pub fn explain_tiers<'a, T: Copy>(
             HealthState::Unhealthy | HealthState::Unrecognized => Exclusion::Unhealthy,
         }
     };
+    let mut picked = vec![false; list.len()];
+    for &i in &idx {
+        picked[i] = true;
+    }
     TierExplanation {
         tier,
         candidates: idx.iter().map(|&i| list[i]).collect(),
         excluded: (0..list.len())
-            .filter(|i| !idx.contains(i))
+            .filter(|&i| !picked[i])
             .map(|i| (list[i], why(list[i])))
             .collect(),
     }
