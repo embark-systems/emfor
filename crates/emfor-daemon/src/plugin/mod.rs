@@ -254,4 +254,37 @@ mod tests {
             CheckResult::Error("invalid plugin response".into())
         );
     }
+
+    /// A `reason` that is not a string used to fail the whole line, which the
+    /// host dropped, so the call waited for its timeout. The line parses now
+    /// and the check ends with an error at once; `null` counts as no reason.
+    #[test]
+    fn a_reason_that_is_not_a_string_is_an_invalid_response() {
+        for reason in [
+            serde_json::json!(123),
+            serde_json::json!(true),
+            serde_json::json!(["x"]),
+            serde_json::json!({"a": 1}),
+        ] {
+            let answer = Response::Check {
+                id: 3,
+                result: "down".into(),
+                reason: Some(reason.clone()),
+            };
+            assert_eq!(
+                check_result(answer),
+                CheckResult::Error("invalid plugin response".into()),
+                "{reason}"
+            );
+        }
+        let null = Response::Check {
+            id: 3,
+            result: "down".into(),
+            reason: Some(serde_json::Value::Null),
+        };
+        assert_eq!(
+            check_result(null),
+            CheckResult::Down("no reason given".into())
+        );
+    }
 }

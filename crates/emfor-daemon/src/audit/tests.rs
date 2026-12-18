@@ -389,3 +389,22 @@ fn secret_file_path_change_is_a_peers_changed_line_without_content() {
     assert!(out.contains("applies=now"), "{out}");
     assert!(!out.contains("sha256"), "{out}");
 }
+
+/// The path of a secret file is the administrator's text, and it can hold a
+/// line feed or a text-direction control: the line must stay one line, with
+/// the characters written out.
+#[test]
+fn a_secret_file_path_with_control_characters_is_logged_escaped() {
+    let mut old = conf("", B1);
+    let mut new = conf("", B1);
+    let members = ["10.0.0.5:5302", "10.0.0.6:5302"];
+    old.peers = Some(peers(&members, true, None));
+    let mut moved = peers(&members, true, None);
+    moved.secret_file = PathBuf::from("/etc/emfor/a\nb\u{202e}.key");
+    new.peers = Some(moved);
+    let out = logged(changes(&old, &new));
+    assert_eq!(out.lines().count(), 1, "{out:?}");
+    assert!(out.contains("a\\nb"), "{out:?}");
+    assert!(out.contains("\\u{202e}"), "{out:?}");
+    assert!(!out.contains('\u{202e}'), "{out:?}");
+}

@@ -300,6 +300,21 @@ mod tests {
         }
     }
 
+    /// The smoothing sums 19 times the previous value and the sample: that
+    /// must not overflow `u64` for any pair of inputs.
+    #[test]
+    fn smoothing_does_not_overflow() {
+        assert_eq!(smooth_latency(Some(u64::MAX), u64::MAX), u64::MAX);
+        for (previous, sample) in [(u64::MAX, 0), (0, u64::MAX), (u64::MAX / 2, u64::MAX)] {
+            let want = (u128::from(sample) + 19 * u128::from(previous) + 10) / 20;
+            assert_eq!(
+                u128::from(smooth_latency(Some(previous), sample)),
+                want,
+                "{previous} {sample}"
+            );
+        }
+    }
+
     /// Scenario "Cleared on unhealthy": `fall` downs empty the latency, and the
     /// first up check after recovery starts afresh.
     // spectra-scenario: state-store / Cleared on unhealthy

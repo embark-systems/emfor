@@ -1440,6 +1440,29 @@ mod tests {
         );
     }
 
+    /// A verdict made only of votes counted before still refreshes the
+    /// disagreement: own result going from down back to up, or to an error,
+    /// with no new vote in between.
+    #[test]
+    fn disagreement_follows_own_result_when_no_vote_is_new() {
+        let start = Instant::now();
+        let q = quorum();
+        q.record(addr("10.0.0.8:5302"), &result(down("refused")), start);
+        q.record(addr("10.0.0.6:5302"), &result(down("refused")), start);
+        let got = q.combine(SVC, BACKEND, DIGEST, &CheckResult::Up, start);
+        assert_eq!(got.disagreement, Some((2, 3)));
+        q.combine(SVC, BACKEND, DIGEST, &CheckResult::Down("t".into()), start);
+        assert_eq!(q.disagreements(), 0);
+        // Up again, and no vote is new: up here, down there.
+        let got = q.combine(SVC, BACKEND, DIGEST, &CheckResult::Up, start);
+        assert_eq!(got.disagreement, Some((2, 3)));
+        assert_eq!(q.disagreements(), 1);
+        // An error here is no disagreement, and the old one must not stay.
+        let got = q.combine(SVC, BACKEND, DIGEST, &CheckResult::Error("e".into()), start);
+        assert_eq!(got.disagreement, None);
+        assert_eq!(q.disagreements(), 0);
+    }
+
     /// Spec state-store "Peer state written at start" and the shape with
     /// both lists filled.
     // spectra-scenario: state-store / Peer state written at start
@@ -1875,6 +1898,32 @@ mod tests {
             q.update_silent(now);
         }
         assert_eq!(q.silent_count(), 0);
+    }
+
+    /// The mismatch that keeps a member from being silent lasts as long as
+    /// `MISMATCH_KEEP` after the last one noted, by the clock of the scan:
+    /// the scan itself must not wait for a summary to drop it.
+    #[test]
+    fn a_mismatch_that_expired_no_longer_keeps_a_member_from_being_silent() {
+        let start = Instant::now();
+        let q = quorum();
+        // .8 answers throughout; .6 has another digest until second 12, and
+        // then says nothing.
+        for s in 0..=12 {
+            let now = start + Duration::from_secs(s);
+            q.record(addr("10.0.0.8:5302"), &result(Outcome::Up), now);
+            q.note_mismatch(SVC, addr("10.0.0.6:5302"), now);
+            q.watch(SVC, BACKEND, DIGEST, ONE_SEC, now);
+            q.update_silent(now);
+        }
+        run_silent(&q, start, 13, 71, ONE_SEC, &["10.0.0.8:5302"]);
+        assert_eq!(q.silent_count(), 0, "59 seconds after the last mismatch");
+        // The mismatch expires at 72 s; from then on the member counts as
+        // quiet, and is silent once that has lasted for the watch window.
+        run_silent(&q, start, 72, 72, ONE_SEC, &["10.0.0.8:5302"]);
+        assert_eq!(q.silent_count(), 0, "only just quiet");
+        run_silent(&q, start, 73, 95, ONE_SEC, &["10.0.0.8:5302"]);
+        assert_eq!(q.silent_count(), 1, "quiet for longer than the window");
     }
 
     /// Spec peer-group "Member that leaves the service out is not silent".
