@@ -677,12 +677,18 @@ pub fn parse(text: &str, registry: &Registry) -> Result<Config, Vec<ConfigError>
 }
 
 fn read_table(path: &Path) -> Result<toml::Table, Vec<ConfigError>> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
+    use std::io::Read;
+    let err = |why: std::fmt::Arguments<'_>| {
         vec![ConfigError::new(
             "",
-            format!("cannot read {}: {e}", path.display()),
+            format!("cannot read {}: {why}", path.display()),
         )]
-    })?;
+    };
+    let (mut f, _) =
+        emfor_tls::open_regular(path).map_err(|e| err(format_args!("{}", e.reason())))?;
+    let mut text = String::new();
+    f.read_to_string(&mut text)
+        .map_err(|e| err(format_args!("{e}")))?;
     parse_table(&text, &path.display().to_string())
 }
 
@@ -4615,5 +4621,17 @@ interval = "2s"
         );
         assert_eq!(parent_path("services.\"a.b\""), Some("services"));
         assert_eq!(parent_path("services"), None);
+    }
+
+    #[test]
+    fn load_store_rejects_fifo_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("emfor.toml");
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        let err = load_store(&fifo).unwrap_err();
+        assert!(
+            err.iter().any(|e| e.message.contains("not a regular file")),
+            "{err:?}"
+        );
     }
 }

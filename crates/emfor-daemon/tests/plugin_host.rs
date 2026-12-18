@@ -105,9 +105,11 @@ fn check(mode: &str) -> impl FnOnce(u64) -> Request {
 
 fn result_of(r: Response) -> (u64, String, Option<String>) {
     match r {
-        Response::Check { id, result, reason } => {
-            (id, result.as_str().unwrap_or("").to_string(), reason)
-        }
+        Response::Check { id, result, reason } => (
+            id,
+            result.as_str().unwrap_or("").to_string(),
+            reason.and_then(|v| v.as_str().map(str::to_string)),
+        ),
         other => panic!("expected check answer, got {other:?}"),
     }
 }

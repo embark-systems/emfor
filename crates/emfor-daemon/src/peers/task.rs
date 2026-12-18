@@ -809,7 +809,7 @@ async fn run(
                 if digest.is_empty() || targets.digest(service).is_none() {
                     continue; // service removed meanwhile
                 }
-                let (kind, counter) = match ev {
+                let (kind, is_result) = match ev {
                     PeerOut::Down(d) => (
                         Kind::Down(Down {
                             service: d.service.to_string(),
@@ -817,7 +817,7 @@ async fn run(
                             backend: d.backend,
                             reason: d.reason,
                         }),
-                        &group.stats().sent,
+                        false,
                     ),
                     PeerOut::Result(r) => (
                         Kind::Result(ResultMsg {
@@ -829,12 +829,20 @@ async fn run(
                                 .unwrap_or(u64::MAX)
                                 .max(1),
                         }),
-                        &group.stats().results_sent,
+                        true,
                     ),
                 };
-                counter.fetch_add(group.others().len() as u64, Ordering::Relaxed);
                 let batches = group.encode(kind, unix_ms(), Instant::now());
-                send_all(&socket, &batches).await;
+                let sent: u64 = batches.iter().map(|b| b.to.len() as u64).sum();
+                if sent > 0 {
+                    let counter = if is_result {
+                        &group.stats().results_sent
+                    } else {
+                        &group.stats().sent
+                    };
+                    counter.fetch_add(sent, Ordering::Relaxed);
+                    send_all(&socket, &batches).await;
+                }
             }
             changed = settings.changed() => {
                 if changed.is_err() {

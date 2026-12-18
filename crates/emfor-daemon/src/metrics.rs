@@ -79,6 +79,9 @@ pub async fn serve(
         listeners.push(l);
     }
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    // Rejected sources get their own cap so they cannot occupy the permits
+    // reserved for allowed scrapers.
+    let forbid_permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut server = MetricsServer {
         addrs: Vec::with_capacity(listeners.len()),
         tasks: Vec::with_capacity(listeners.len()),
@@ -88,7 +91,12 @@ pub async fn serve(
             l.local_addr()
                 .map_err(|e| format!("metrics listener: {e}"))?,
         );
-        let (permits, live, allow) = (permits.clone(), live.clone(), allow.clone());
+        let (permits, forbid_permits, live, allow) = (
+            permits.clone(),
+            forbid_permits.clone(),
+            live.clone(),
+            allow.clone(),
+        );
         server.tasks.push(tokio::spawn(async move {
             loop {
                 let (stream, peer) = match l.accept().await {
@@ -99,13 +107,14 @@ pub async fn serve(
                         continue;
                     }
                 };
-                let Ok(permit) = permits.clone().try_acquire_owned() else {
-                    continue; // dropping the stream closes it
-                };
-                let live = live.clone();
                 let allowed = allow
                     .as_deref()
                     .is_none_or(|nets| nets.iter().any(|n| n.contains(peer.ip())));
+                let sem = if allowed { &permits } else { &forbid_permits };
+                let Ok(permit) = sem.clone().try_acquire_owned() else {
+                    continue; // dropping the stream closes it
+                };
+                let live = live.clone();
                 tokio::spawn(async move {
                     if allowed {
                         connection(stream, &live).await;
@@ -138,25 +147,27 @@ async fn forbid(mut stream: TcpStream) {
 async fn connection(mut stream: TcpStream, live: &LiveState) {
     let mut buf = vec![0u8; MAX_HEAD];
     let mut len = 0;
-    let complete = tokio::time::timeout(IO_TIMEOUT, async {
+    let mut scanned = 0;
+    let head_end = tokio::time::timeout(IO_TIMEOUT, async {
         loop {
-            if find_end(&buf[..len]).is_some() {
-                return true;
+            if let Some(rel) = find_end(&buf[scanned..len]) {
+                return Some(Some(scanned + rel));
             }
+            scanned = len.saturating_sub(3);
             if len == MAX_HEAD {
-                return true; // too long; answered with 400
+                return Some(None); // too long; answered with 400
             }
             match stream.read(&mut buf[len..]).await {
-                Ok(0) | Err(_) => return false,
+                Ok(0) | Err(_) => return None,
                 Ok(n) => len += n,
             }
         }
     })
     .await;
-    if complete != Ok(true) {
+    let Ok(Some(end)) = head_end else {
         return;
-    }
-    let head = find_end(&buf[..len]).map(|end| &buf[..end]);
+    };
+    let head = end.map(|e| &buf[..e]);
     let response = respond(head, || {
         let view = live.read();
         view.ready.then(|| render(&view, env!("CARGO_PKG_VERSION")))

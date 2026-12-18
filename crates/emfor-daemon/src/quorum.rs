@@ -535,12 +535,30 @@ impl Quorum {
         let fresh = u32::try_from(votes.len()).unwrap_or(u32::MAX);
         let down = u32::try_from(votes.iter().filter(|v| v.is_some()).count()).unwrap_or(u32::MAX);
         // A region verdict made only of votes counted before, against an
-        // own result that is not `down`, tells nothing new.
+        // own result that is not `down`, tells nothing new, but still
+        // refreshes `disagreements` (e.g. own recovered from Down to Up or
+        // turned Error).
         if down >= REGION_DOWN_VOTES && new_down == 0 && !matches!(own, CheckResult::Down(_)) {
+            let disagreement = matches!(own, CheckResult::Up).then_some((down, fresh));
+            match disagreement {
+                Some(counts) => {
+                    if st.disagreements.insert(key, counts).is_none() {
+                        tracing::info!(
+                            service = %service,
+                            backend = %backend,
+                            "backend {backend} of {service} is down at {}/{} peers but up here",
+                            counts.0, counts.1,
+                        );
+                    }
+                }
+                None => {
+                    st.disagreements.remove(&key);
+                }
+            }
             return Combined {
                 result: own.clone(),
                 assigned: ranked.contains(&self.me),
-                disagreement: st.disagreements.get(&key).copied(),
+                disagreement,
                 local_failure: false,
                 applies: false,
             };
@@ -720,7 +738,10 @@ impl Quorum {
                 let announces = st.member_tags.get(m).is_some_and(|t| t.contains(&tag));
                 if !st.live.contains(m)
                     || announces
-                    || st.mismatches.contains_key(&(key.0.clone(), *m))
+                    || st
+                        .mismatches
+                        .get(&(key.0.clone(), *m))
+                        .is_some_and(|at| now.duration_since(*at) < MISMATCH_KEEP)
                     || kept_vote(&st, key, *m, &w.digest, now).is_some()
                 {
                     continue;

@@ -285,10 +285,16 @@ mod kqueue_backend {
                 ));
             }
             let mut none: [KEvent; 0] = [];
-            self.kq
-                .kevent(&changes, &mut none, Some(timespec(Duration::ZERO)))
-                .map_err(|e| format!("kevent: {e}"))?;
-            Ok(())
+            loop {
+                match self
+                    .kq
+                    .kevent(&changes, &mut none, Some(timespec(Duration::ZERO)))
+                {
+                    Ok(_) => return Ok(()),
+                    Err(nix::errno::Errno::EINTR) => continue,
+                    Err(e) => return Err(format!("kevent: {e}")),
+                }
+            }
         }
 
         fn poll(&self, limit: Duration) -> Result<Vec<KEvent>, String> {

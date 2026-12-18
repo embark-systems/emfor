@@ -604,8 +604,8 @@ async fn launch(name: &str, command: &[String], env_pass: &[String]) -> Result<P
             }
             _ => {
                 return Err(format!(
-                    "plugin {name} answered the handshake with {:?}",
-                    cut(&first, 200)
+                    "plugin {name} answered the handshake with \"{}\"",
+                    crate::checker::escape_unprintable(&cut(&first, 200))
                 ));
             }
         };
@@ -813,9 +813,11 @@ async fn supervise(shared: Arc<Shared>, mut process: Process, mut stop: watch::R
         let pid = process.conn.pid;
         match event {
             Event::Stop => {
+                let pending = process.conn.pending.clone();
                 drop(process.conn); // closes stdin once the writer drains
                 finish(&mut process.child, pid).await;
                 drain_tasks(&mut process.router, &mut process.stderr, &process.tasks).await;
+                lock(&pending).close();
                 return;
             }
             Event::Stalled => {
@@ -868,9 +870,11 @@ async fn supervise(shared: Arc<Shared>, mut process: Process, mut stop: watch::R
         if *stop.borrow() {
             // Asked to stop while starting: stop the new process too.
             let pid = process.conn.pid;
+            let pending = process.conn.pending.clone();
             drop(process.conn);
             finish(&mut process.child, pid).await;
             drain_tasks(&mut process.router, &mut process.stderr, &process.tasks).await;
+            lock(&pending).close();
             return;
         }
         shared.set_conn(Some(process.conn.clone()));

@@ -203,6 +203,8 @@ pub struct RecordFile {
     /// Held by the one that writes, so that two writes do not overlap; the
     /// peer loop never takes it.
     writing: Mutex<()>,
+    /// Coalesces background writes into at most one OS thread: `(running, dirty)`.
+    bg: Mutex<(bool, bool)>,
     warned: Mutex<Option<Instant>>,
 }
 
@@ -220,6 +222,7 @@ impl RecordFile {
             path,
             latest: Mutex::new(record),
             writing: Mutex::new(()),
+            bg: Mutex::new((false, false)),
             warned: Mutex::new(None),
         })
     }
@@ -236,10 +239,31 @@ impl RecordFile {
         self.write_in_background();
     }
 
-    /// Write the record held now, on a thread of its own.
+    /// Write the record held now, coalescing concurrent requests onto at most
+    /// one background thread.
     pub fn write_in_background(self: &Arc<Self>) {
+        {
+            let mut bg = self.bg.lock().unwrap_or_else(|e| e.into_inner());
+            bg.1 = true;
+            if bg.0 {
+                return;
+            }
+            bg.0 = true;
+        }
         let me = Arc::clone(self);
-        std::thread::spawn(move || me.write());
+        std::thread::spawn(move || {
+            loop {
+                {
+                    let mut bg = me.bg.lock().unwrap_or_else(|e| e.into_inner());
+                    if !bg.1 {
+                        bg.0 = false;
+                        return;
+                    }
+                    bg.1 = false;
+                }
+                me.write();
+            }
+        });
     }
 
     /// Write the record held now.

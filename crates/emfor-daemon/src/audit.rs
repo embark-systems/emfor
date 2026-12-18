@@ -356,11 +356,15 @@ fn log_one(c: &Change) {
             from,
             to,
             applies,
-        } => tracing::info!(
-            change = %"peers_changed", field = %field, from = %from, to = %to,
-            applies = %applies,
-            "reload: [peers] {field} was {from}, now {to}"
-        ),
+        } => {
+            let from = crate::checker::escape_unprintable(from);
+            let to = crate::checker::escape_unprintable(to);
+            tracing::info!(
+                change = %"peers_changed", field = %field, from = %from, to = %to,
+                applies = %applies,
+                "reload: [peers] {field} was {from}, now {to}"
+            )
+        }
         Change::More { omitted } => tracing::info!(
             change = %"more",
             omitted = *omitted,

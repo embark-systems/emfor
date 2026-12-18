@@ -354,26 +354,26 @@ pub fn answer(
         // cached like NXDOMAIN would be.
         return Reply::error(ResponseCode::ServFail);
     }
-    let soa = soa_record(settings);
+    let soa = || soa_record(settings);
     let nodata = |soa: Record| Reply::authoritative(ResponseCode::NoError, Vec::new(), Some(soa));
     // Configured names have labels of [a-z0-9-] (and `_` for SRV owners): a
     // label holding a `.` byte names none of them, nor an ancestor of one.
     // The checks below work on the text form, where it would look like two
     // labels.
     if qname.iter().any(|label| label.contains(&b'.')) {
-        return Reply::authoritative(ResponseCode::NXDomain, Vec::new(), Some(soa));
+        return Reply::authoritative(ResponseCode::NXDomain, Vec::new(), Some(soa()));
     }
 
     if name == zone && qtype == RecordType::SOA {
-        return Reply::authoritative(ResponseCode::NoError, vec![soa], None);
+        return Reply::authoritative(ResponseCode::NoError, vec![soa()], None);
     }
     if let Some(svc) = view.services.get(&name) {
         let ttl = svc.dns_ttl.unwrap_or(settings.ttl);
         let family = match qtype {
             RecordType::A => Family::V4,
             RecordType::AAAA => Family::V6,
-            RecordType::SRV => return srv_reply(qname, &name, svc, view, ttl, soa),
-            _ => return nodata(soa),
+            RecordType::SRV => return srv_reply(qname, &name, svc, view, ttl, soa()),
+            _ => return nodata(soa()),
         };
         let counter = svc.round_robin.for_family(family);
         return match select(&svc.record, family, counter, view.site.as_deref()) {
@@ -381,7 +381,7 @@ pub fn answer(
                 let rec = Record::from_rdata(qname.clone(), ttl, addr_rdata(ip));
                 Reply::authoritative(ResponseCode::NoError, vec![rec], None)
             }
-            Selection::NoFamily => nodata(soa),
+            Selection::NoFamily => nodata(soa()),
             Selection::AllDown => Reply::error(ResponseCode::ServFail),
         };
     }
@@ -396,15 +396,15 @@ pub fn answer(
             return match qtype {
                 RecordType::SRV => {
                     let ttl = svc.dns_ttl.unwrap_or(settings.ttl);
-                    srv_reply(qname, svc_name, svc, view, ttl, soa)
+                    srv_reply(qname, svc_name, svc, view, ttl, soa())
                 }
-                _ => nodata(soa),
+                _ => nodata(soa()),
             };
         }
         if let Some(svc) = view.services.get(rest) {
             // `_tcp.<service>`: empty non-terminal.
             if first == "_tcp" {
-                return nodata(soa);
+                return nodata(soa());
             }
             // `<ip label>.<service>`: SRV target, any health state.
             let target = svc
@@ -419,7 +419,7 @@ pub fn answer(
                     IpAddr::V6(_) => RecordType::AAAA,
                 };
                 if qtype != wanted {
-                    return nodata(soa);
+                    return nodata(soa());
                 }
                 let ttl = svc.dns_ttl.unwrap_or(settings.ttl);
                 let rec = Record::from_rdata(qname.clone(), ttl, addr_rdata(ip));
@@ -432,9 +432,9 @@ pub fn answer(
         .keys()
         .any(|s| s != &name && in_zone(s, &name));
     if name == zone || empty_non_terminal {
-        return nodata(soa);
+        return nodata(soa());
     }
-    Reply::authoritative(ResponseCode::NXDomain, Vec::new(), Some(soa))
+    Reply::authoritative(ResponseCode::NXDomain, Vec::new(), Some(soa()))
 }
 
 /// Largest UDP response: the request's EDNS payload size clamped to

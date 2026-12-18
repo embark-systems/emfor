@@ -87,7 +87,7 @@ pub fn check_file(path: &Path) -> Result<(), String> {
     };
     let len = meta.len();
     let mut head = vec![0u8; 4096];
-    if file.read_at(&mut head, 0).unwrap_or(0) < head.len() {
+    if file.read_exact_at(&mut head, 0).is_err() {
         return Ok(());
     }
     // The page size is in the first meta page (`mm_dbs[0].md_pad`).

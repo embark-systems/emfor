@@ -331,28 +331,35 @@ pub fn verify_existing(cfg: &StoreConfig, limit: Duration) -> Verdict {
     // by one second per 20 MiB, which is slower than any disk in use.
     let limit = limit
         + Duration::from_secs(std::fs::metadata(&cfg.path).map_or(0, |m| m.len()) / (20 << 20));
+    let verify_copy = suffixed(&cfg.path, ".verify");
+    let cleanup_verify = || {
+        let _ = std::fs::remove_file(&verify_copy);
+        let _ = std::fs::remove_file(lock_file_path(&verify_copy));
+    };
     let start = Instant::now();
-    loop {
+    let verdict = loop {
         match waitpid(pid, Some(WaitPidFlag::WNOHANG)) {
             Ok(WaitStatus::StillAlive) => {}
             Ok(WaitStatus::Exited(_, DAMAGED_EXIT)) => {
-                return Verdict::Damaged("LMDB reported damage".into());
+                break Verdict::Damaged("LMDB reported damage".into());
             }
-            Ok(WaitStatus::Exited(..)) => return Verdict::Intact,
+            Ok(WaitStatus::Exited(..)) => break Verdict::Intact,
             Ok(WaitStatus::Signaled(_, sig, _)) => {
-                return Verdict::Damaged(format!("the check ended with {sig}"));
+                break Verdict::Damaged(format!("the check ended with {sig}"));
             }
             Ok(_) => {}
             Err(Errno::EINTR) => continue,
-            Err(_) => return Verdict::Intact,
+            Err(_) => break Verdict::Intact,
         }
         if start.elapsed() >= limit {
             let _ = kill(pid, Signal::SIGKILL);
             let _ = waitpid(pid, None);
-            return Verdict::Damaged(format!("the check did not finish in {limit:?}"));
+            break Verdict::Damaged(format!("the check did not finish in {limit:?}"));
         }
         std::thread::sleep(Duration::from_millis(5));
-    }
+    };
+    cleanup_verify();
+    verdict
 }
 
 pub struct Store {
@@ -440,7 +447,9 @@ impl Store {
         let info = self.env.info();
         let page = u64::from(self.env.unnamed_database_stat().page_size);
         (
-            (info.last_page_number as u64 + 1) * page,
+            (info.last_page_number as u64)
+                .saturating_add(1)
+                .saturating_mul(page),
             info.map_size as u64,
         )
     }

@@ -56,7 +56,7 @@ pub enum Response {
         #[serde(default)]
         result: serde_json::Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        reason: Option<String>,
+        reason: Option<serde_json::Value>,
     },
 }
 
@@ -193,6 +193,7 @@ mod tests {
         for line in [
             r#"{"type":"check","id":7,"result":1}"#,
             r#"{"type":"check","id":7}"#,
+            r#"{"type":"check","id":7,"result":"down","reason":123}"#,
         ] {
             let r: Response = serde_json::from_str(line).unwrap();
             assert_eq!(r.id(), Some(7), "{line}");

@@ -136,13 +136,19 @@ impl Checker for ExecChecker {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
+                .kill_on_drop(true)
                 .process_group(0);
             crate::child::inherit_stdio_only(&mut cmd);
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => return CheckResult::Error(format!("cannot run {program}: {e}")),
             };
-            let mut guard = GroupGuard(child.id().map(|id| Pid::from_raw(id as i32)));
+            let mut guard = GroupGuard(
+                child
+                    .id()
+                    .filter(|&id| id > 1)
+                    .map(|id| Pid::from_raw(id as i32)),
+            );
             let Some(stdout) = child.stdout.take() else {
                 return CheckResult::Error(format!("cannot read the output of {program}"));
             };

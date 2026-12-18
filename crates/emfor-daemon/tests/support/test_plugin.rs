@@ -191,7 +191,7 @@ fn main() {
                         &Response::Check {
                             id,
                             result,
-                            reason: reason.map(str::to_string),
+                            reason: reason.map(Into::into),
                         },
                     );
                     if mode == "last_words" {

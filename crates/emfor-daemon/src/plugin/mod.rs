@@ -156,6 +156,11 @@ pub fn check_result(answer: Response) -> CheckResult {
     let Response::Check { result, reason, .. } = answer else {
         return CheckResult::Error("invalid plugin response".into());
     };
+    let reason = match reason {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => Some(s),
+        Some(_) => return CheckResult::Error("invalid plugin response".into()),
+    };
     let reason = || reason.clone().unwrap_or_else(|| "no reason given".into());
     match result.as_str().unwrap_or("") {
         "up" => CheckResult::Up,
@@ -201,7 +206,7 @@ mod tests {
         Response::Check {
             id: 3,
             result: result.into(),
-            reason: reason.map(str::to_string),
+            reason: reason.map(Into::into),
         }
     }
 

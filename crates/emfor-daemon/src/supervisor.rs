@@ -306,8 +306,10 @@ impl Supervisor {
             services: layouts.clone(),
         });
 
-        // 3. Update kept services and spawn missing tasks.
-        for layout in layouts {
+        // 3. Update kept services and prepare recheck handles, then publish
+        // targets before notifying kept tasks or spawning new ones so no task
+        // can observe a stale or missing digest.
+        for layout in &layouts {
             let new = wanted[&layout.name];
             let r = self
                 .services
@@ -322,13 +324,26 @@ impl Supervisor {
                 });
             let checker = r.config.checker.clone(); // unchanged check: keep the running checker
             r.config = ServiceConfig {
-                checker: checker.clone(),
+                checker,
                 ..new.clone()
             };
+            for b in &new.backends {
+                r.rechecks.entry(b.id.clone()).or_default();
+            }
+        }
+        self.publish_targets();
+
+        // 4. Notify kept tasks of updated settings and spawn missing tasks.
+        for layout in layouts {
+            let new = wanted[&layout.name];
+            let r = self
+                .services
+                .get_mut(&layout.name)
+                .expect("inserted in step 3");
+            let checker = r.config.checker.clone();
             r.settings.send_replace(new.settings);
             for (b, &generation) in new.backends.iter().zip(&layout.generations) {
                 if !r.tasks.contains_key(&b.id) {
-                    r.rechecks.entry(b.id.clone()).or_default();
                     let link = PeerLink {
                         recheck: r.rechecks[&b.id].clone(),
                         peers: self.peers.clone(),
@@ -347,7 +362,6 @@ impl Supervisor {
                 }
             }
         }
-        self.publish_targets();
     }
 }
 

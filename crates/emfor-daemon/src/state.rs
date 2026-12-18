@@ -94,7 +94,7 @@ impl BackendHealth {
 pub fn smooth_latency(previous: Option<u64>, sample_us: u64) -> u64 {
     match previous {
         None => sample_us,
-        Some(p) => (sample_us + 19 * p + 10) / 20,
+        Some(p) => ((u128::from(sample_us) + 19 * u128::from(p) + 10) / 20) as u64,
     }
 }
 
