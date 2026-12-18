@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+- **A reload publishes the new check targets before it tells the check tasks.**
+  `Supervisor::sync` sent the new settings to the tasks of kept services and
+  started the tasks of new ones, and only then published the targets (and so
+  their digests). A check that started in between could report its result with
+  the digest of the old definition, or with none. The targets are published
+  first now. Found by reading the code; no run showed it.
+- **`/metrics`: a source the `allow` list refuses no longer uses the permits of
+  the allowed ones.** The 16 connection permits were taken before the `allow`
+  check, and a refused connection kept its permit while the 403 was written
+  (up to 5 s), so 16 slow connections from a refused address could keep
+  Prometheus out. Refused sources have 16 permits of their own now. The request
+  head is also searched only from the bytes read since the last read. Found by
+  reading the code; no run showed it.
+- **A plugin answer with a `reason` that is not a string ends the check with
+  `invalid plugin response`.** The whole line failed to parse, was logged and
+  dropped, and the call waited for its timeout and counted towards a stall.
+  Callers still waiting when a plugin is stopped are released too.
+- **The C API and the wrappers.** `emfor_lookup` clears the message of
+  `emfor_last_error()` when it succeeds, refuses `out_len` 0 before it looks
+  anything up, answers
+  `EMFOR_INCOMPATIBLE` when the stored address holds a NUL byte (a C string
+  would have ended at it), and checks that the address fits before it advances
+  the round-robin counter: a call with a buffer that is too small used to
+  move it. The Python wrapper decodes the address as UTF-8 (it was ASCII and
+  raised on anything else), the Perl one reads a tied or magic argument before
+  it tests it, and the PHP one returns after it throws.
+- **Checks end their connections within a bound.** After the answer,
+  `ldap`, `redis` and `smtp` wait at most 200 ms for the unbind, the shutdown
+  or `QUIT`, and `mysql` waits at most `QUIT_TIMEOUT` for `disconnect`; the
+  outer timeout was the only limit before. A `quic` check that times out
+  closes the connection with `H3_NO_ERROR` and ends its control task (as the
+  `grpc` entry below does for its task). `replica` counts a lag of NaN as
+  unknown, and the `mysql` message names the replica status column that was
+  not a number. The length arithmetic of the BER and RESP readers is checked.
+- **Smaller fixes in the daemon.** The log escapes the values of a changed
+  `[peers]` field and the answer of a plugin that fails the handshake; `lookup`,
+  `status` and the check before the start refuse a configuration path that is
+  not a regular file instead of waiting on a FIFO; the exec checker kills its
+  child when the check is dropped; a quorum verdict that has nothing new still
+  updates the disagreement it reports, and `update_silent` honours the time a
+  mismatch is kept; the store check removes its copy after a signal or a
+  timeout too; `kqueue` registration retries after `EINTR`; the peer key record
+  is written by one background thread at a time; the counters of the peer
+  messages sent count the recipients of the batches that were encoded, not every
+  other peer; `smooth_latency` and the
+  store size do not overflow; a system root store with no usable certificate is
+  an error; the tier explanation of a lookup is linear in the backends, and the
+  SOA record of an answer is built only when the answer uses it.
 - **The daemon checks an existing store before it starts.** A data page of the
   store damaged in a way LMDB does not report ended the daemon with `SIGSEGV`
   or `SIGBUS` when it read or wrote it (a test on 2026-12-06, Linux arm64,
