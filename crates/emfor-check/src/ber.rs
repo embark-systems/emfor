@@ -157,10 +157,13 @@ impl<'a> Reader<'a> {
             return err("message ends early");
         };
         let start = 1 + used;
-        let Some(content) = self.0.get(start..start + len) else {
+        let Some(end) = start.checked_add(len) else {
             return err("message ends early");
         };
-        self.0 = &self.0[start + len..];
+        let Some(content) = self.0.get(start..end) else {
+            return err("message ends early");
+        };
+        self.0 = &self.0[end..];
         Ok((tag, content))
     }
 

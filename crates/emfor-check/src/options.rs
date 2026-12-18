@@ -402,23 +402,23 @@ pub(crate) fn read_option_file(path: &Path) -> Result<Vec<u8>, String> {
     })
 }
 
-pub(crate) fn check_password_file(path: &Path) -> Result<(), String> {
+pub(crate) fn read_validated_password_file(path: &Path) -> Result<String, String> {
     let bytes = read_option_file(path)?;
     let password = trim_newline(&bytes);
     if password.is_empty() {
         return Err("file is empty".into());
     }
-    if std::str::from_utf8(password).is_err() {
-        return Err("not valid UTF-8".into());
-    }
-    Ok(())
+    String::from_utf8(password.to_vec()).map_err(|_| "not valid UTF-8".into())
+}
+
+pub(crate) fn check_password_file(path: &Path) -> Result<(), String> {
+    read_validated_password_file(path).map(|_| ())
 }
 
 /// The common password file rules, and no NUL: for protocols that send
 /// the password as a NUL-terminated string or with NUL as a separator.
 pub(crate) fn check_nul_free_password_file(path: &Path) -> Result<(), String> {
-    check_password_file(path)?;
-    nul_free(&read_password(path)?)
+    nul_free(&read_validated_password_file(path)?)
 }
 
 /// `Err` with the option message when `password` holds a NUL.

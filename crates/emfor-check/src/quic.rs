@@ -364,19 +364,41 @@ fn http3_error(e: impl std::fmt::Display) -> CheckOutcome {
     CheckOutcome::Down(format!("query: HTTP/3: {e}"))
 }
 
+/// Closes the QUIC connection before aborting the HTTP/3 control task on drop,
+/// including when a check timeout cancels `request` mid-exchange.
+struct CloseControl {
+    connection: quinn::Connection,
+    control: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for CloseControl {
+    fn drop(&mut self) {
+        // Close before stopping the control task: a server that sees the
+        // control stream end first closes with H3_CLOSED_CRITICAL_STREAM
+        // instead of receiving H3_NO_ERROR.
+        self.connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
+        self.control.abort();
+    }
+}
+
 /// The HTTP/3 `GET` on `connection`, judged by `expect_status` and
 /// `expect_body`; then the connection is closed with `H3_NO_ERROR`.
 async fn request(connection: quinn::Connection, http3: &Http3, authority: &str) -> CheckOutcome {
-    let (outcome, control, _send) = match h3::client::builder()
+    let (outcome, guard, _send) = match h3::client::builder()
         .max_field_section_size(MAX_FIELD_SECTION)
         .build(h3_quinn::Connection::new(connection.clone()))
         .await
     {
         Ok((mut driver, mut send)) => {
             // The connection's control streams run beside the request.
-            let control = tokio::spawn(async move { driver.wait_idle().await });
+            let guard = CloseControl {
+                connection: connection.clone(),
+                control: tokio::spawn(async move {
+                    let _ = driver.wait_idle().await;
+                }),
+            };
             let outcome = exchange(&mut send, http3, authority).await;
-            (outcome, Some(control), Some(send))
+            (outcome, Some(guard), Some(send))
         }
         Err(e) => (http3_error(e), None, None),
     };
@@ -394,12 +416,10 @@ async fn request(connection: quinn::Connection, http3: &Http3, authority: &str) 
         }
         _ => outcome,
     };
-    // Close before stopping the control task: a server that sees the
-    // control stream end first closes with H3_CLOSED_CRITICAL_STREAM
-    // instead of receiving H3_NO_ERROR.
-    connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
-    if let Some(control) = control {
-        control.abort();
+    if let Some(guard) = guard {
+        drop(guard);
+    } else {
+        connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
     }
     outcome
 }

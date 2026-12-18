@@ -27,10 +27,13 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
         Err(outcome) => return outcome,
     };
     let outcome = bind(&mut conn, bind_id, user, &password).await;
-    if outcome == CheckOutcome::Up {
-        let _ = conn.write_all(&ber::unbind_request(bind_id + 1)).await;
-    }
-    let _ = conn.shutdown().await;
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(200), async {
+        if outcome == CheckOutcome::Up {
+            let _ = conn.write_all(&ber::unbind_request(bind_id + 1)).await;
+        }
+        let _ = conn.shutdown().await;
+    })
+    .await;
     outcome
 }
 

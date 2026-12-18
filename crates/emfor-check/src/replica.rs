@@ -9,7 +9,7 @@ use emfor_plugin::CheckOutcome;
 /// Fractions of a second are dropped before comparing, so a lag of 30.9 s
 /// passes `max_lag = 30`.
 pub fn lag_outcome(lag: Option<f64>, max_lag: u64) -> CheckOutcome {
-    let Some(lag) = lag else {
+    let Some(lag) = lag.filter(|v| !v.is_nan()) else {
         return CheckOutcome::Down("replication: lag unknown".into());
     };
     // Negative values (clock skew between primary and replica) count as 0;
@@ -38,6 +38,11 @@ mod tests {
                 CheckOutcome::Down("replication: 31s behind, max 30s".into()),
             ),
             (Some(-2.5), 1, CheckOutcome::Up),
+            (
+                Some(f64::NAN),
+                30,
+                CheckOutcome::Down("replication: lag unknown".into()),
+            ),
             (
                 None,
                 30,

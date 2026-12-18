@@ -78,15 +78,21 @@ fn parse_at(buf: &[u8], depth: usize) -> Result<Option<(Reply, usize)>, Protocol
             if len > MAX_BULK {
                 return Err(ProtocolError("bulk string too long"));
             }
-            if buf.len() < after + len + 2 {
+            let Some(data_end) = after.checked_add(len) else {
+                return Ok(None);
+            };
+            let Some(end) = data_end.checked_add(2) else {
+                return Ok(None);
+            };
+            if buf.len() < end {
                 return Ok(None);
             }
-            if &buf[after + len..after + len + 2] != b"\r\n" {
+            if &buf[data_end..end] != b"\r\n" {
                 return Err(ProtocolError("bulk string not terminated"));
             }
             Ok(Some((
-                Reply::Bulk(Some(buf[after..after + len].to_vec())),
-                after + len + 2,
+                Reply::Bulk(Some(buf[after..data_end].to_vec())),
+                end,
             )))
         }
         b'*' => {

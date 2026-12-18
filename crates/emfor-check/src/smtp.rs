@@ -184,8 +184,11 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin>(
 
 /// Send `QUIT` without waiting for its answer, close, and report `up`.
 async fn quit<S: AsyncWrite + Unpin>(mut stream: S) -> CheckOutcome {
-    let _ = stream.write_all(b"QUIT\r\n").await;
-    let _ = stream.shutdown().await;
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(200), async {
+        let _ = stream.write_all(b"QUIT\r\n").await;
+        let _ = stream.shutdown().await;
+    })
+    .await;
     CheckOutcome::Up
 }
 

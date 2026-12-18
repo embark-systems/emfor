@@ -13,8 +13,7 @@ use tokio::io::AsyncWriteExt;
 use crate::frame::{Frame, FrameError, FrameReader};
 use crate::net::{self, Stream, io_failure};
 use crate::options::{
-    TlsSettings, boolean, check_password_file, file, read_option_file, read_password, string,
-    tls_settings, trim_newline,
+    TlsSettings, boolean, file, read_password, read_validated_password_file, string, tls_settings,
 };
 
 const KEYS: &[&str] = &[
@@ -157,8 +156,8 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
 /// The common password file rules, and a printable ASCII password: the
 /// plugin does not implement SASLprep, which leaves only those unchanged.
 fn check_mongodb_password_file(path: &Path) -> Result<(), String> {
-    check_password_file(path)?;
-    if !is_printable_ascii(trim_newline(&read_option_file(path)?)) {
+    let password = read_validated_password_file(path)?;
+    if !is_printable_ascii(password.as_bytes()) {
         return Err(NON_ASCII_PASSWORD.into());
     }
     Ok(())

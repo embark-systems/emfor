@@ -116,7 +116,7 @@ impl FrameReader {
                     let rest = self.buf.split_off(len);
                     return Ok(std::mem::replace(&mut self.buf, rest));
                 }
-                Frame::Skip(n) if n > 0 => {
+                Frame::Skip(n) if n > 0 && have > 0 => {
                     self.buf.drain(..n.min(have));
                     continue;
                 }
@@ -406,8 +406,13 @@ mod tests {
 
     #[tokio::test]
     async fn degenerate_answers_still_read_on() {
-        // Need(0), Complete beyond the buffer and Skip(0) must not spin.
-        let answers = [Frame::Need(0), Frame::Complete(3), Frame::Skip(0)];
+        // Need(0), Complete beyond the buffer and Skip on an empty buffer must not spin.
+        let answers = [
+            Frame::Need(0),
+            Frame::Complete(3),
+            Frame::Skip(0),
+            Frame::Skip(3),
+        ];
         for answer in answers {
             let mut s = Script::new(vec![]);
             let mut f = |_: &[u8]| answer.clone();

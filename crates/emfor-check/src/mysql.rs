@@ -77,7 +77,7 @@ impl Closing {
 
     async fn disconnect(mut self) {
         if let Some(conn) = self.0.take() {
-            let _ = conn.disconnect().await;
+            let _ = tokio::time::timeout(QUIT_TIMEOUT, conn.disconnect()).await;
         }
     }
 }
@@ -188,13 +188,13 @@ impl ReplicaStatus {
         let behind_names = ["Seconds_Behind_Source", "Seconds_Behind_Master"];
         let behind = match behind_names
             .iter()
-            .find_map(|name| row.get_opt::<Option<u64>, &str>(name))
+            .find_map(|name| row.get_opt::<Option<u64>, &str>(name).map(|r| (*name, r)))
         {
-            Some(Ok(v)) => v,
-            Some(Err(_)) => {
-                return Err(CheckOutcome::Down(
-                    "query: replica status column Seconds_Behind_Master is not a number".into(),
-                ));
+            Some((_, Ok(v))) => v,
+            Some((name, Err(_))) => {
+                return Err(CheckOutcome::Down(format!(
+                    "query: replica status column {name} is not a number"
+                )));
             }
             None => {
                 return Err(CheckOutcome::Down(

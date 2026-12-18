@@ -24,7 +24,7 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
         Err(outcome) => return outcome,
     };
     let outcome = session(&mut conn, settings, password.as_deref()).await;
-    let _ = conn.shutdown().await;
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(200), conn.shutdown()).await;
     outcome
 }
 

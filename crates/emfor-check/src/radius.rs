@@ -11,7 +11,8 @@ use md5::{Digest, Md5};
 
 use crate::net;
 use crate::options::{
-    boolean, check_password_file, file, read_option_file, read_password, string, trim_newline,
+    boolean, file, read_option_file, read_password, read_validated_password_file, string,
+    trim_newline,
 };
 
 const KEYS: &[&str] = &[
@@ -201,9 +202,8 @@ fn check_secret_file(path: &Path) -> Result<(), String> {
 /// A password file usable for PAP: the common `password_file` rules, and
 /// at most 128 bytes, the longest User-Password hides (RFC 2865 5.2).
 fn check_radius_password_file(path: &Path) -> Result<(), String> {
-    check_password_file(path)?;
-    let bytes = read_option_file(path)?;
-    if trim_newline(&bytes).len() > MAX_PASSWORD {
+    let password = read_validated_password_file(path)?;
+    if password.len() > MAX_PASSWORD {
         return Err("password longer than 128 bytes".into());
     }
     Ok(())
