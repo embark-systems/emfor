@@ -243,14 +243,14 @@ impl Client {
         }
     }
 
-    fn next(&self, service: &str) -> u64 {
+    fn counter(&self, service: &str) -> Arc<AtomicU64> {
         let known = self
             .counters
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(service)
             .cloned();
-        let counter = known.unwrap_or_else(|| {
+        known.unwrap_or_else(|| {
             let mut m = self
                 .counters
                 .write()
@@ -258,8 +258,16 @@ impl Client {
             m.entry(service.to_string())
                 .or_insert_with(|| Arc::new(AtomicU64::new(self.seed.hash_one(service))))
                 .clone()
-        });
-        counter.fetch_add(1, Ordering::Relaxed)
+        })
+    }
+
+    fn next(&self, service: &str) -> u64 {
+        self.counter(service).fetch_add(1, Ordering::Relaxed)
+    }
+
+    #[cfg(feature = "capi")]
+    fn peek(&self, service: &str) -> u64 {
+        self.counter(service).load(Ordering::Relaxed)
     }
 
     pub fn lookup(&self, name: &str, affinity_key: Option<&str>) -> Result<String, Error> {
@@ -272,6 +280,53 @@ impl Client {
                 self.lookup_once(name, affinity_key, false)
             }
             r => r,
+        }
+    }
+
+    /// Like [`Client::lookup`], for the C API: checks that the chosen address
+    /// fits in `out_len` (including terminating NUL) and has no interior NUL
+    /// before advancing any rotation counter. Returns `Ok(Err(addr))` when the
+    /// address cannot be written to `out`.
+    #[cfg(feature = "capi")]
+    pub(crate) fn lookup_fitting(
+        &self,
+        name: &str,
+        affinity_key: Option<&str>,
+        out_len: usize,
+    ) -> Result<Result<String, String>, Error> {
+        let prepared = self.prepare_retrying(name)?;
+        let record = &prepared.record;
+        let cands = pool_candidates(record, candidates(record, prepared.stale)?, prepared.stale);
+        let slow_start_ms = if prepared.stale {
+            0
+        } else {
+            record.slow_start_ms
+        };
+        let preview = pick_at(
+            record.balance,
+            &cands,
+            affinity_key,
+            prepared.site.as_deref(),
+            slow_start_ms,
+            prepared.now,
+            || self.peek(&prepared.service),
+        );
+        if preview.len() >= out_len || preview.as_bytes().contains(&0) {
+            return Ok(Err(preview));
+        }
+        let chosen = pick_at(
+            record.balance,
+            &cands,
+            affinity_key,
+            prepared.site.as_deref(),
+            slow_start_ms,
+            prepared.now,
+            || self.next(&prepared.service),
+        );
+        if chosen.len() < out_len && !chosen.as_bytes().contains(&0) {
+            Ok(Ok(chosen))
+        } else {
+            Ok(Err(chosen))
         }
     }
 

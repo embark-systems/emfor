@@ -169,6 +169,15 @@ pub fn lookup(name: &str, affinity_key: Option<&str>) -> Result<String, Error> {
     global().lookup(name, affinity_key)
 }
 
+#[cfg(feature = "capi")]
+pub(crate) fn lookup_fitting(
+    name: &str,
+    affinity_key: Option<&str>,
+    out_len: usize,
+) -> Result<Result<String, String>, Error> {
+    global().lookup_fitting(name, affinity_key, out_len)
+}
+
 /// Test entry point: a client with an explicit store path and staleness,
 /// independent of the environment and of the process's client. Not part of
 /// the public API.

@@ -113,16 +113,27 @@ pub unsafe extern "C" fn emfor_lookup(
         if out.is_null() {
             return fail(emfor_status::EMFOR_INVALID_ARGUMENT, "out is NULL");
         }
-        match crate::lookup(name, key) {
-            Ok(addr) if addr.len() < out_len => {
+        if out_len == 0 {
+            return fail(
+                emfor_status::EMFOR_INVALID_ARGUMENT,
+                "out_len is 0; use EMFOR_ADDR_MAX",
+            );
+        }
+        match crate::lookup_fitting(name, key, out_len) {
+            Ok(Ok(addr)) => {
                 // SAFETY: `out` has `out_len` > `addr.len()` writable bytes.
                 unsafe {
                     std::ptr::copy_nonoverlapping(addr.as_ptr(), out.cast::<u8>(), addr.len());
                     *out.add(addr.len()) = 0;
                 }
+                set_last_error("");
                 emfor_status::EMFOR_OK
             }
-            Ok(addr) => fail(
+            Ok(Err(addr)) if addr.as_bytes().contains(&0) => fail(
+                emfor_status::EMFOR_INCOMPATIBLE,
+                "store record contains a NUL byte in backend address",
+            ),
+            Ok(Err(addr)) => fail(
                 emfor_status::EMFOR_INVALID_ARGUMENT,
                 &format!(
                     "out_len {out_len} is too small for {addr:?}, which needs {} bytes; use EMFOR_ADDR_MAX",

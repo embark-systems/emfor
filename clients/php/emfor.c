@@ -61,6 +61,7 @@ ZEND_FUNCTION(Emfor_lookup)
 	code = emfor_status_name(st);
 	ex = zend_throw_exception_ex(emfor_lookup_exception_ce, (zend_long)st, "%s: %s", code, msg);
 	zend_update_property_string(emfor_lookup_exception_ce, ex, "errorCode", sizeof("errorCode") - 1, code);
+	RETURN_THROWS();
 }
 
 PHP_MINIT_FUNCTION(emfor)

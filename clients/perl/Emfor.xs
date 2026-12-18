@@ -22,9 +22,11 @@ _lookup(name_sv, key_sv)
     const char *name, *key = NULL;
     char out[EMFOR_ADDR_MAX];
     emfor_status st;
+    SvGETMAGIC(name_sv);
     if (!SvOK(name_sv))
         croak(INVALID "name is undef");
     name = SvPVutf8(name_sv, nlen);
+    SvGETMAGIC(key_sv);
     if (SvOK(key_sv))
         key = SvPVutf8(key_sv, klen);
     if (strlen(name) != nlen || (key && strlen(key) != klen))

@@ -133,7 +133,7 @@ def lookup(name, affinity_key=None):
     buf = ctypes.create_string_buffer(_ADDR_MAX)
     status = _lib.emfor_lookup(cname, ckey, buf, _ADDR_MAX)
     if status == 0:
-        return buf.value.decode("ascii")
+        return buf.value.decode("utf-8")
     # ctypes runs the call on this OS thread, so the thread-local message is ours.
     message = (_lib.emfor_last_error() or b"").decode("utf-8", "replace")
     if status == _INVALID_ARGUMENT:

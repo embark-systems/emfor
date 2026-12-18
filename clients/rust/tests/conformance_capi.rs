@@ -143,7 +143,10 @@ fn conformance_and_status_mapping_through_the_c_api() {
     assert!(cstr(emfor_last_error()).contains("name is NULL"));
     assert!(out.iter().all(|&b| b == b'#'), "out unchanged on failure");
 
-    // An 8-byte buffer for a 14-byte address: rejected, `out` untouched.
+    // An 8-byte buffer for a 14-byte address: rejected, `out` untouched, and
+    // the round-robin counter does not advance.
+    let (st, first) = c_lookup(Some("api.svc.emfor"), None, 15);
+    assert_eq!(st, emfor_status::EMFOR_OK);
     let (st, out) = c_lookup(Some("api.svc.emfor"), None, 8);
     assert_eq!(st, emfor_status::EMFOR_INVALID_ARGUMENT);
     assert!(
@@ -152,11 +155,19 @@ fn conformance_and_status_mapping_through_the_c_api() {
         cstr(emfor_last_error())
     );
     assert!(out.iter().all(|&b| b == b'#'));
-    // Exactly long enough (address plus NUL) succeeds.
-    assert_eq!(
-        c_lookup(Some("api.svc.emfor"), None, 15).0,
-        emfor_status::EMFOR_OK
-    );
+    // Exactly long enough (address plus NUL) succeeds, gets the next backend
+    // in rotation (proving the failed call did not advance it), and clears the
+    // last error.
+    let (st, second) = c_lookup(Some("api.svc.emfor"), None, 15);
+    assert_eq!(st, emfor_status::EMFOR_OK);
+    assert_ne!(first, second, "too-small out_len must not advance rotation");
+    assert_eq!(cstr(emfor_last_error()), "");
+
+    // Zero-length buffer is rejected before lookup.
+    let (st, out) = c_lookup(Some("api.svc.emfor"), None, 0);
+    assert_eq!(st, emfor_status::EMFOR_INVALID_ARGUMENT);
+    assert!(cstr(emfor_last_error()).contains("out_len is 0"));
+    assert!(out.is_empty());
 
     // NULL out.
     let name = CString::new("api.svc.emfor").unwrap();
