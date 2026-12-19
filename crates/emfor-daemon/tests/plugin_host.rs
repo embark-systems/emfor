@@ -776,3 +776,28 @@ async fn tasks_of_a_restarted_plugin_end_though_a_pipe_stays_open() {
     );
     host.stop().await;
 }
+
+/// Stopping a plugin releases any callers still waiting for an answer with
+/// `CallError::Exited`, even when the plugin itself never answered.
+#[tokio::test]
+async fn stop_releases_waiting_callers() {
+    let host = Arc::new(PluginHost::start("fake", &command(&[])).await.unwrap());
+    let waiter = {
+        let host = host.clone();
+        tokio::spawn(async move {
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                host.call_waiting(Duration::from_secs(30), check("hang")),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    host.stop().await;
+    let res = tokio::time::timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("waiter should be released promptly on stop")
+        .unwrap()
+        .expect("waiter should not hit call timeout");
+    assert_eq!(res.unwrap_err(), CallError::Exited);
+}

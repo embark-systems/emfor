@@ -1163,6 +1163,37 @@ mod tests {
         assert!(respond(None, || unreachable!()).starts_with(b"HTTP/1.1 400 "));
     }
 
+    /// Rejected sources use their own permit pool, so a burst of forbidden
+    /// connections cannot exhaust the permits reserved for allowed scrapers.
+    #[tokio::test]
+    async fn rejected_connections_do_not_exhaust_allowed_permits() {
+        let Ok(v6) = TcpListener::bind("[::1]:0").await else {
+            return; // IPv6 loopback unavailable in this environment
+        };
+        let v6_addr = v6.local_addr().unwrap();
+        drop(v6);
+
+        let live = LiveState::default();
+        live.replace(Default::default(), None);
+        let allow = [Cidr::parse("127.0.0.1/32").unwrap()];
+        let listen = ["127.0.0.1:0".parse().unwrap(), v6_addr];
+        let srv = serve(&listen, Some(&allow), live).await.unwrap();
+        let allowed_addr = srv.local_addrs()[0];
+        let refused_addr = srv.local_addrs()[1];
+
+        // Fill the refused permit pool; each `forbid` waits up to 200 ms to
+        // drain unread client input when the client stays open.
+        let mut refused = Vec::with_capacity(MAX_CONNECTIONS);
+        for _ in 0..MAX_CONNECTIONS {
+            refused.push(TcpStream::connect(refused_addr).await.unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let resp = exchange(allowed_addr, b"GET /metrics HTTP/1.1\r\n\r\n").await;
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+        drop(refused);
+    }
+
     /// More than 16 connections at once: the extra one is closed without a
     /// response, and requests are answered again once the others go.
     #[tokio::test]

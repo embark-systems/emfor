@@ -169,6 +169,40 @@ fn conformance_and_status_mapping_through_the_c_api() {
     assert!(cstr(emfor_last_error()).contains("out_len is 0"));
     assert!(out.is_empty());
 
+    // Stored backend address containing an interior NUL byte is rejected with
+    // EMFOR_INCOMPATIBLE and leaves `out` untouched.
+    let nul_store = json!({
+        "schema_version": "1",
+        "heartbeat": "fresh",
+        "services": [{
+            "name": "nul.svc.emfor",
+            "on_all_down": "closed",
+            "balance": "round-robin",
+            "all_down": false,
+            "backends": [{
+                "id": "10.0.0.1\0x:8080",
+                "ip": "10.0.0.1",
+                "port": 8080,
+                "state": "healthy",
+                "checked_at": 1,
+                "reason": null
+            }]
+        }]
+    });
+    let path = dir.path().join("nul.mdb");
+    emfor_fixture::write_store(&nul_store, 3000, emfor_fixture::now_ms(), &path).unwrap();
+    use_store(&path, "3s");
+    let (st, out) = c_lookup(Some("nul.svc.emfor"), None, EMFOR_ADDR_MAX);
+    assert_eq!(st, emfor_status::EMFOR_INCOMPATIBLE);
+    assert!(
+        cstr(emfor_last_error()).contains("NUL byte"),
+        "{}",
+        cstr(emfor_last_error())
+    );
+    assert!(out.iter().all(|&b| b == b'#'));
+    let path = dir.path().join("mapping.mdb");
+    use_store(&path, "3s");
+
     // NULL out.
     let name = CString::new("api.svc.emfor").unwrap();
     // SAFETY: `out` NULL is the case under test.
