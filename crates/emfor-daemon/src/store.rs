@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, Permissions};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -139,38 +139,69 @@ fn take_writer_lock(path: &Path) -> Result<Flock<File>, StoreError> {
 /// Exit status of the verification child when LMDB reported damage.
 const DAMAGED_EXIT: i32 = 3;
 
-/// How long the verification child may take before it is taken for damaged
-/// (a damaged page can also make LMDB loop), plus one second per 20 MiB of
-/// the file. The check of an 8000-backend
+/// How much CPU time the verification child may use before the store is taken
+/// for damaged (a damaged page can also make LMDB loop), plus one second per
+/// 20 MiB of the file. CPU time, not time on the clock: a disk that stalls
+/// says nothing about the file. The check of an 8000-backend
 /// store took a few milliseconds at most (docs/deploy/daemon.md).
 pub const VERIFY_LIMIT: Duration = Duration::from_secs(10);
+
+/// The child may take this many times its CPU limit on the clock. After that
+/// the check is given up and the daemon starts without its verdict.
+const VERIFY_WAIT_FACTOR: u32 = 3;
 
 /// What [`verify_existing`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     /// The child opened and read the whole store, or ended with an error that
-    /// is not damage (left to [`Store::open`] to report), or could not be
-    /// started at all.
+    /// is not damage (left to [`Store::open`] to report).
     Intact,
-    /// The child reported damage, was ended by a signal, or did not finish in
-    /// time. The text names which.
+    /// The page check failed, or the child reported damage, was ended by a
+    /// signal that a damaged page causes, or used up its CPU time. The text
+    /// names which.
     Damaged(String),
+    /// The check did not come to an end for a reason that says nothing about
+    /// the file: the child could not be started, was killed from outside (as
+    /// by the kernel when memory runs out) or waited too long for the disk.
+    Skipped(String),
 }
 
-/// A damaged store found by [`verify_existing`], applied by [`Store::open`]
-/// once it holds the writer lock.
-static PRE_START_DAMAGE: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+/// Which file a verdict is about: the one at the path may be replaced before
+/// [`Store::open`] takes the writer lock again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: (i64, i64),
+}
 
-/// Remember that the store at `path` failed [`verify_existing`] for `why`.
-pub fn record_pre_start_damage(path: PathBuf, why: String) {
-    PRE_START_DAMAGE
+impl FileId {
+    fn of(path: &Path) -> Option<FileId> {
+        let m = std::fs::metadata(path).ok()?;
+        Some(FileId {
+            dev: m.dev(),
+            ino: m.ino(),
+            len: m.len(),
+            mtime: (m.mtime(), m.mtime_nsec()),
+        })
+    }
+}
+
+/// Every verdict of [`verify_existing`] but [`Verdict::Intact`], with the file
+/// it is about. [`Store::open`] applies it once it holds the writer lock, and
+/// logs it: no log exists yet when the check runs.
+static PRE_START: Mutex<BTreeMap<PathBuf, (Verdict, Option<FileId>)>> = Mutex::new(BTreeMap::new());
+
+fn record_pre_start(path: &Path, checked: Option<FileId>, verdict: Verdict) {
+    PRE_START
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(path, why);
+        .insert(path.to_path_buf(), (verdict, checked));
 }
 
-fn take_pre_start_damage(path: &Path) -> Option<String> {
-    PRE_START_DAMAGE
+fn take_pre_start(path: &Path) -> Option<(Verdict, Option<FileId>)> {
+    PRE_START
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(path)
@@ -286,7 +317,8 @@ fn exercise_on_copy(cfg: &StoreConfig, opened: Opened) -> heed::Result<()> {
 /// a damaged page LMDB does not report (which ends the process with
 /// `SIGSEGV` or `SIGBUS`) ends only the child. The child runs [`open_env`],
 /// exactly what [`Store::open`] does next. It only reads: the file is never
-/// moved here, see [`Store::open`].
+/// moved here. A verdict other than [`Verdict::Intact`] is remembered for
+/// [`Store::open`], which applies it.
 ///
 /// Must be called while the process has no other thread: the child then
 /// inherits no lock held by a thread that does not exist in it.
@@ -300,15 +332,35 @@ pub fn verify_existing(cfg: &StoreConfig, limit: Duration) -> Verdict {
         Ok(lock) => lock,
         Err(_) => return Verdict::Intact,
     };
+    // Before the check: a file moved over the path while it runs is another
+    // one. Nothing here writes the file, so its time stays the same.
+    let checked = FileId::of(&cfg.path);
+    let verdict = verify_locked(cfg, limit);
+    if verdict != Verdict::Intact {
+        record_pre_start(&cfg.path, checked, verdict.clone());
+    }
+    verdict
+}
+
+/// [`verify_existing`] with the writer lock held.
+fn verify_locked(cfg: &StoreConfig, limit: Duration) -> Verdict {
     // The pages are read from the file, not through LMDB: nothing here can
     // end the process, so no child is needed, and the verdict names the page.
     if let Err(why) = crate::store_pages::check_file(&cfg.path) {
         return Verdict::Damaged(why);
     }
-    // SAFETY: the caller has no other thread (see above), so the child may
-    // allocate and take locks freely.
+    // A big store must not look like a loop: the limit grows with the file
+    // (the child copies it, then rewrites it several times).
+    let limit = limit
+        + Duration::from_secs(std::fs::metadata(&cfg.path).map_or(0, |m| m.len()) / (20 << 20));
+    wait_for_children();
+    // SAFETY: the caller has no other thread (see `verify_existing`), so the
+    // child may allocate and take locks freely.
     let pid = match unsafe { fork() } {
         Ok(ForkResult::Child) => {
+            // The child holds the writer lock too, so it must end by itself
+            // when the parent is gone and it loops.
+            limit_cpu_time(limit);
             let code = match open_env(cfg) {
                 Err(e) if is_damage(&e) => DAMAGED_EXIT,
                 Ok(opened) => match exercise_on_copy(cfg, opened) {
@@ -324,42 +376,91 @@ pub fn verify_existing(cfg: &StoreConfig, limit: Duration) -> Verdict {
             unsafe { libc::_exit(code) }
         }
         Ok(ForkResult::Parent { child }) => child,
-        Err(_) => return Verdict::Intact,
+        Err(e) => return Verdict::Skipped(format!("cannot start it: {e}")),
     };
-    // A slow disk or a big store must not look like a loop: the limit grows
-    // with the file (the child copies it, then rewrites it several times),
-    // by one second per 20 MiB, which is slower than any disk in use.
-    let limit = limit
-        + Duration::from_secs(std::fs::metadata(&cfg.path).map_or(0, |m| m.len()) / (20 << 20));
-    let verify_copy = suffixed(&cfg.path, ".verify");
-    let cleanup_verify = || {
-        let _ = std::fs::remove_file(&verify_copy);
-        let _ = std::fs::remove_file(lock_file_path(&verify_copy));
-    };
+    let wait = limit * VERIFY_WAIT_FACTOR;
     let start = Instant::now();
     let verdict = loop {
         match waitpid(pid, Some(WaitPidFlag::WNOHANG)) {
-            Ok(WaitStatus::StillAlive) => {}
-            Ok(WaitStatus::Exited(_, DAMAGED_EXIT)) => {
-                break Verdict::Damaged("LMDB reported damage".into());
+            Ok(status) => {
+                if let Some(verdict) = judge(status, limit) {
+                    break verdict;
+                }
             }
-            Ok(WaitStatus::Exited(..)) => break Verdict::Intact,
-            Ok(WaitStatus::Signaled(_, sig, _)) => {
-                break Verdict::Damaged(format!("the check ended with {sig}"));
-            }
-            Ok(_) => {}
             Err(Errno::EINTR) => continue,
-            Err(_) => break Verdict::Intact,
+            Err(e) => break Verdict::Skipped(format!("its result is lost: {e}")),
         }
-        if start.elapsed() >= limit {
+        if start.elapsed() >= wait {
             let _ = kill(pid, Signal::SIGKILL);
             let _ = waitpid(pid, None);
-            break Verdict::Damaged(format!("the check did not finish in {limit:?}"));
+            break Verdict::Skipped(format!("it did not finish in {wait:?}"));
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    cleanup_verify();
+    // A child ended by a signal leaves its copy behind.
+    let copy = suffixed(&cfg.path, ".verify");
+    let _ = std::fs::remove_file(&copy);
+    let _ = std::fs::remove_file(lock_file_path(&copy));
     verdict
+}
+
+/// The verdict of a verification child with CPU limit `limit` that is in
+/// `status`; `None` while it runs.
+fn judge(status: WaitStatus, limit: Duration) -> Option<Verdict> {
+    use Signal::{SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGTRAP, SIGXCPU};
+    match status {
+        WaitStatus::Exited(_, DAMAGED_EXIT) => {
+            Some(Verdict::Damaged("LMDB reported damage".into()))
+        }
+        WaitStatus::Exited(..) => Some(Verdict::Intact),
+        WaitStatus::Signaled(_, SIGXCPU, _) => Some(Verdict::Damaged(format!(
+            "the check did not finish in {limit:?} of CPU time"
+        ))),
+        // What reading a damaged page ends in: an access outside the map, or
+        // an assertion of LMDB.
+        WaitStatus::Signaled(
+            _,
+            sig @ (SIGSEGV | SIGBUS | SIGABRT | SIGILL | SIGFPE | SIGTRAP),
+            _,
+        ) => Some(Verdict::Damaged(format!("the check ended with {sig}"))),
+        // Sent from outside, as `SIGKILL` when memory runs out.
+        WaitStatus::Signaled(_, sig, _) => Some(Verdict::Skipped(format!("it was ended by {sig}"))),
+        _ => None,
+    }
+}
+
+/// Let `waitpid` see how a child ended. A parent process that ignores
+/// `SIGCHLD` passes that on through `exec`, and the kernel then drops the exit
+/// status of every child.
+fn wait_for_children() {
+    // SAFETY: `sigaction` fills `old`, which is valid when it returns 0;
+    // setting the default action of a signal has no other precondition.
+    unsafe {
+        let mut old = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+        if libc::sigaction(libc::SIGCHLD, std::ptr::null(), old.as_mut_ptr()) == 0
+            && old.assume_init().sa_sigaction == libc::SIG_IGN
+        {
+            libc::signal(libc::SIGCHLD, libc::SIG_DFL);
+        }
+    }
+}
+
+/// End this process with `SIGXCPU` once it has used `limit` of CPU time
+/// (whole seconds, at least one). Best effort: without it the parent stops
+/// waiting after a while. Calls only async-signal-safe functions.
+fn limit_cpu_time(limit: Duration) {
+    // SAFETY: `getrlimit` fills `r`, which is valid when it returns 0; the
+    // other calls take plain values.
+    unsafe {
+        // Ignored signals stay ignored through `exec`.
+        libc::signal(libc::SIGXCPU, libc::SIG_DFL);
+        let mut r = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+        if libc::getrlimit(libc::RLIMIT_CPU, r.as_mut_ptr()) == 0 {
+            let mut r = r.assume_init();
+            r.rlim_cur = r.rlim_max.min(limit.as_secs().max(1) as libc::rlim_t);
+            libc::setrlimit(libc::RLIMIT_CPU, &r);
+        }
+    }
 }
 
 pub struct Store {
@@ -387,19 +488,31 @@ impl Store {
         };
         let writer_lock = take_writer_lock(&cfg.path)?;
 
-        // The check before start (see `verify_existing`) found the file
-        // damaged; only now, with the writer lock held, is it moved, so a
-        // store another daemon is using is never taken away.
-        if let Some(why) = take_pre_start_damage(&cfg.path) {
-            match set_aside(&cfg.path) {
-                Ok(corrupt) => tracing::warn!(
-                    "state store {} is damaged ({why}); moved it to {} and starting with an empty store",
-                    cfg.path.display(),
-                    corrupt.display()
-                ),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(io(&cfg.path)(e)),
+        // What the check before start (see `verify_existing`) found. A
+        // damaged file is moved only now, with the writer lock held, so a
+        // store another daemon is using is never taken away; and only when it
+        // is still the file that was checked.
+        match take_pre_start(&cfg.path) {
+            Some((Verdict::Damaged(why), checked)) if checked == FileId::of(&cfg.path) => {
+                match set_aside(&cfg.path) {
+                    Ok(corrupt) => tracing::warn!(
+                        "state store {} is damaged ({why}); moved it to {} and starting with an empty store",
+                        cfg.path.display(),
+                        corrupt.display()
+                    ),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(io(&cfg.path)(e)),
+                }
             }
+            Some((Verdict::Damaged(why), _)) => tracing::warn!(
+                "state store {} was damaged ({why}) but changed since it was checked; using it as it is now",
+                cfg.path.display()
+            ),
+            Some((Verdict::Skipped(why), _)) => tracing::warn!(
+                "could not check state store {} for damage ({why}); using it unchecked",
+                cfg.path.display()
+            ),
+            Some((Verdict::Intact, _)) | None => {}
         }
         let Opened { env, db, data } = match open_env(cfg) {
             Err(e) if is_damage(&e) => {
@@ -939,10 +1052,131 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let c = cfg(dir.path());
         let _running = Store::open(&c).unwrap();
-        record_pre_start_damage(c.path.clone(), "test".into());
+        record_pre_start(
+            &c.path,
+            FileId::of(&c.path),
+            Verdict::Damaged("test".into()),
+        );
         assert!(matches!(Store::open(&c), Err(StoreError::Locked(_))));
         assert!(!dir.path().join("state.mdb.corrupt").exists());
         assert!(c.path.exists());
+    }
+
+    /// A store with one key, closed again.
+    fn store_with(c: &StoreConfig, value: &str) {
+        let store = Store::open(c).unwrap();
+        store.write(|txn, db| db.put(txn, "svc/0", value)).unwrap();
+    }
+
+    // spectra-scenario: state-store / Store replaced after the check is kept
+    #[test]
+    #[tracing_test::traced_test]
+    fn pre_start_damage_applies_only_to_the_file_that_was_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = cfg(dir.path());
+        let corrupt = dir.path().join("state.mdb.corrupt");
+        store_with(&c, "old");
+        record_pre_start(
+            &c.path,
+            FileId::of(&c.path),
+            Verdict::Damaged("test".into()),
+        );
+        // A backup moved over the path before the daemon opens it.
+        let backup = StoreConfig {
+            path: dir.path().join("backup.mdb"),
+            ..c.clone()
+        };
+        store_with(&backup, "good");
+        std::fs::rename(&backup.path, &c.path).unwrap();
+        let store = Store::open(&c).unwrap();
+        assert_eq!(store.get("svc/0").unwrap().as_deref(), Some("good"));
+        assert!(!corrupt.exists());
+        assert!(logs_contain("changed since it was checked"));
+        drop(store);
+        // The verdict is used once, and applies to an unchanged file.
+        record_pre_start(
+            &c.path,
+            FileId::of(&c.path),
+            Verdict::Damaged("test".into()),
+        );
+        let store = Store::open(&c).unwrap();
+        assert_eq!(store.get("svc/0").unwrap(), None);
+        assert!(corrupt.exists());
+    }
+
+    // spectra-scenario: state-store / Check ended from outside keeps the store
+    #[test]
+    #[tracing_test::traced_test]
+    fn a_check_that_did_not_finish_keeps_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = cfg(dir.path());
+        store_with(&c, "kept");
+        record_pre_start(
+            &c.path,
+            FileId::of(&c.path),
+            Verdict::Skipped("it was ended by SIGKILL".into()),
+        );
+        let store = Store::open(&c).unwrap();
+        assert_eq!(store.get("svc/0").unwrap().as_deref(), Some("kept"));
+        assert!(!dir.path().join("state.mdb.corrupt").exists());
+        assert!(logs_contain("for damage (it was ended by SIGKILL)"));
+    }
+
+    // spectra-scenario: state-store / Check ended from outside keeps the store
+    #[test]
+    fn only_signals_a_damaged_page_causes_are_damage() {
+        use nix::unistd::Pid;
+        let pid = Pid::from_raw(1);
+        let limit = Duration::from_secs(10);
+        let ended = |sig| judge(WaitStatus::Signaled(pid, sig, false), limit).unwrap();
+        for sig in [Signal::SIGSEGV, Signal::SIGBUS, Signal::SIGABRT] {
+            assert_eq!(
+                ended(sig),
+                Verdict::Damaged(format!("the check ended with {sig}"))
+            );
+        }
+        assert_eq!(
+            ended(Signal::SIGXCPU),
+            Verdict::Damaged("the check did not finish in 10s of CPU time".into())
+        );
+        for sig in [Signal::SIGKILL, Signal::SIGTERM, Signal::SIGXFSZ] {
+            assert_eq!(
+                ended(sig),
+                Verdict::Skipped(format!("it was ended by {sig}"))
+            );
+        }
+        assert_eq!(judge(WaitStatus::StillAlive, limit), None);
+        assert_eq!(
+            judge(WaitStatus::Exited(pid, 0), limit),
+            Some(Verdict::Intact)
+        );
+        assert!(matches!(
+            judge(WaitStatus::Exited(pid, DAMAGED_EXIT), limit),
+            Some(Verdict::Damaged(_))
+        ));
+    }
+
+    /// The limit works without the parent, and only for time spent
+    /// computing: `sleep` outlives it.
+    #[test]
+    fn cpu_limit_ends_a_loop_but_not_a_wait() {
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        let run = |script: &str| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", script]);
+            // SAFETY: `limit_cpu_time` calls only async-signal-safe functions.
+            unsafe {
+                c.pre_exec(|| {
+                    limit_cpu_time(Duration::from_secs(1));
+                    Ok(())
+                })
+            };
+            c.spawn().unwrap()
+        };
+        let mut wait = run("sleep 2");
+        let mut spin = run("while :; do :; done");
+        assert_eq!(spin.wait().unwrap().signal(), Some(Signal::SIGXCPU as i32));
+        assert!(wait.wait().unwrap().success());
     }
 
     // spectra-scenario: state-store / Another daemon's store is not replaced

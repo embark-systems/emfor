@@ -359,6 +359,7 @@ on every exit after 2 seconds.
 | `state.mdb.writer` | 0600 | Locked by the running daemon. |
 | `state.mdb-peers` | 0600 | With `[peers]`: the secret record. |
 | `state.mdb.corrupt` | | A damaged store that was moved aside. |
+| `state.mdb.verify`, `state.mdb.verify-lock` | | Only during a start: the copy the daemon checks the store on. It needs as much free space as the store; without it that part of the check is skipped. |
 
 - **The daemon does not create the directory.** The packages and the unit
   (`StateDirectory=emfor`) do; for a manual setup, `install -d -o emfor -g

@@ -35,7 +35,7 @@
 | 17 | V8 | store 對所有本機使用者可讀 | 部分 | 已改 | file_mode 預設 0640，store.rs 套用 |
 | 18 | V10 | SCA：無 cargo-audit／deny／Dependabot | 不符合 | 已改 | deny.toml；ci.yml 的 deny job（含 fuzz/）；dependabot：cargo ×2、github-actions、docker；無 cargo-audit（deny 已含 advisories） |
 | 19 | V10 | SAST／secret scanning | 不符合 | 部分改善 | codeql.yml（rust、python，每週排程）；repo 內沒有 gitleaks／trufflehog 設定；GitHub 的 secret scanning 是倉庫設定，這裡查不到 |
-| 20 | V10 | 發佈簽章 | 不符合 | 部分改善 | tools/sign-packages.sh 存在；RELEASING.md 的簽章步驟是條件式（還沒有發版金鑰）；tag 仍是 `-a`；Release 無 SHA256SUMS（只有腳本會產生）；docs/release-signing.md 已提交（狀態暫停，等第二支 YubiKey／簽章決策） |
+| 20 | V10 | 發佈簽章 | 不符合 | 部分改善 | tools/sign-packages.sh 存在；RELEASING.md 的簽章步驟是條件式（還沒有發版金鑰）；tag 仍是 `-a`；Release 從 0.8.1 起附 SHA256SUMS（只能確認下載完整，不能證明來源）；docs/release-signing.md 已提交（狀態暫停，等第二支 YubiKey／簽章決策） |
 | 21 | V10 | Actions 用 tag、Dockerfile 浮動 tag、無 --locked | 部分 | 部分改善 | 所有 `uses:` 釘 40 位 SHA；cargo 指令加 `--locked`；packages/Dockerfile（建出發佈物的那個）釘 digest；13 個 `tests/*/Dockerfile` 仍用浮動 tag（`rust:1-bookworm`、`debian:bookworm-slim` 等，部分映像走建置參數），它們只在測試時建置、不產生發佈物，所以不釘；dependabot 的 docker 設定只看 `/packages`，不看 `tests/`，所以這些映像不會自動收到更新 PR（cargo-deb 與 cargo-generate-rpm 的版本也不在追蹤內） |
 | 22 | V10 | fuzz：CI 只做型別檢查 | 部分 | 已改 | fuzz.yml 每晚排程；ci.yml 的 fuzz-build 仍只做型別檢查 |
 | 23 | V11 | peer 共享群組金鑰；重啟後重放窗口 | 部分 | 部分（未重新量測） | 時鐘限制 5 秒；前一把 secret 會記錄（0.7.0）；EMP4 計數器每次開機重新開始 |
@@ -49,7 +49,7 @@
 
 ## 以 Tier 2 送審預期被卡住的項目（現況）
 初評的前五項，現在剩下：
-1. 發佈物沒有簽章或完整性證明（第 20 項；等發版金鑰）。
+1. 發佈物沒有簽章，只有 SHA256SUMS（第 20 項；等發版金鑰）。
 2. secret scanning 沒有證據（第 19 項；CodeQL 已有，GitHub 設定要自己確認）。
 3. 檢查憑證可能明文傳送：tls 預設仍是 false，只做到警告（第 7 項；MongoDB 不警告）。
 已解決：SCA（第 18 項）、預設 lock_file_mode 0666（第 9 項）。

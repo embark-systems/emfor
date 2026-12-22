@@ -1536,6 +1536,7 @@ mod tests {
             "other.svc.emfor".into(),
             ServiceTargets {
                 digest: DIGEST.into(),
+                timeout: Default::default(),
                 backends: HashMap::new(),
             },
         );

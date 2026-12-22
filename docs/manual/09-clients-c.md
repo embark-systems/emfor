@@ -151,7 +151,7 @@ answer: give your program a timeout of its own (a non-blocking `connect` and
 | --- | --- |
 | `emfor_status emfor_lookup(const char *name, const char *affinity_key, char *out, uintptr_t out_len)` | Writes the address and a NUL to `out`. `affinity_key` may be `NULL`. On failure `out` is unchanged. |
 | `const char *emfor_status_name(int status)` | `"OK"`, `"ALL_DOWN"` and so on; static. |
-| `const char *emfor_last_error(void)` | The message of this thread's last failed call, valid until its next emfor call. |
+| `const char *emfor_last_error(void)` | Why this thread's last `emfor_lookup` failed; empty when it succeeded. Valid until the thread's next emfor call. |
 
 | Status | Value | Meaning |
 | --- | --- | --- |

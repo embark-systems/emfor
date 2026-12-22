@@ -131,6 +131,7 @@ impl Supervisor {
                     name.to_string(),
                     ServiceTargets {
                         digest: r.config.digest.clone(),
+                        timeout: r.config.settings.timeout,
                         backends: r.rechecks.clone(),
                     },
                 )
@@ -307,8 +308,9 @@ impl Supervisor {
         });
 
         // 3. Update kept services and prepare recheck handles, then publish
-        // targets before notifying kept tasks or spawning new ones so no task
-        // can observe a stale or missing digest.
+        // targets before notifying kept tasks or spawning new ones, so a new
+        // task finds its digest. A kept task that checks between the two
+        // steps keeps the digest it had (`Targets::digest_with`).
         for layout in &layouts {
             let new = wanted[&layout.name];
             let r = self

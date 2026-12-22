@@ -198,8 +198,10 @@ What the daemon touches:
   watches the directory of the peer secret file with inotify.
 - **Reads and writes:** the store directory, `/var/lib/emfor` by default:
   `state.mdb`, `state.mdb-lock`, `state.mdb.writer`, `state.mdb-peers` and a
-  `state.mdb.corrupt` it sets aside when the store is damaged. It creates
-  files there and renames them.
+  `state.mdb.corrupt` it sets aside when the store is damaged. While it
+  starts it also checks the store on a copy, `state.mdb.verify` (with
+  `state.mdb.verify-lock`), and deletes it again. It creates files there and
+  renames them.
 - **Listens on:** the DNS address (UDP and TCP), the metrics address (TCP)
   and the `[peers]` address (UDP), all given in the config.
 - **Connects to:** every backend address, with the check's protocol

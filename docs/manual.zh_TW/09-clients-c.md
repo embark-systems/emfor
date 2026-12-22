@@ -137,7 +137,7 @@ connected to [::1]:8081
 | --- | --- |
 | `emfor_status emfor_lookup(const char *name, const char *affinity_key, char *out, uintptr_t out_len)` | 把位址和結尾的 NUL 寫進 `out`。`affinity_key` 可以是 `NULL`。失敗時不會動到 `out`。 |
 | `const char *emfor_status_name(int status)` | `"OK"`、`"ALL_DOWN"` 等；回傳靜態字串。 |
-| `const char *emfor_last_error(void)` | 這個執行緒上一次失敗呼叫的訊息，在這個執行緒下一次呼叫 emfor 之前都有效。 |
+| `const char *emfor_last_error(void)` | 這個執行緒上一次 `emfor_lookup` 失敗的原因；上一次成功時是空字串。在這個執行緒下一次呼叫 emfor 之前都有效。 |
 
 | 狀態 | 值 | 意義 |
 | --- | --- | --- |

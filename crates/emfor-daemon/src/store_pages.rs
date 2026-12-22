@@ -8,7 +8,7 @@
 //! every page it reaches is what LMDB would write: its own page number, its
 //! type, `lower` and `upper` in order, every node pointer and node inside the
 //! page, every child and overflow page inside the file, and no page reached
-//! twice. Pages nobody reaches are not looked at (a page freed before has any
+//! twice. A file shorter than the meta page records is reported first. Pages nobody reaches are not looked at (a page freed before has any
 //! old content). Values are not interpreted.
 //!
 //! The format is LMDB's on-disk format as of `lmdb-master-sys` 0.2 (data
@@ -46,10 +46,11 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().expect("eight bytes"))
 }
 
-/// A meta page that LMDB would accept: its magic and version, and the root
-/// of both trees.
+/// A meta page that LMDB would accept: its magic and version, the last page
+/// it records, and the root of both trees.
 struct Meta {
     txnid: u64,
+    last_page: u64,
     free_root: u64,
     main_root: u64,
 }
@@ -66,7 +67,8 @@ fn parse_meta(page: &[u8]) -> Option<Meta> {
     let free = PAGE_HEADER + 24;
     let main = free + 48;
     Some(Meta {
-        txnid: u64_at(page, PAGE_HEADER + 24 + 96 + 8),
+        txnid: u64_at(page, main + 48 + 8),
+        last_page: u64_at(page, main + 48),
         free_root: u64_at(page, free + 40),
         main_root: u64_at(page, main + 40),
     })
@@ -95,7 +97,6 @@ pub fn check_file(path: &Path) -> Result<(), String> {
     if !(512..=65536).contains(&psize) || !psize.is_power_of_two() || len < 2 * psize as u64 {
         return Ok(());
     }
-    let pages = len / psize as u64;
     let io_failed_cell = std::cell::Cell::new(false);
     let read_page = |n: u64| -> Result<Vec<u8>, String> {
         let mut b = vec![0u8; psize];
@@ -109,14 +110,14 @@ pub fn check_file(path: &Path) -> Result<(), String> {
         })?;
         Ok(b)
     };
-    let result = check_trees(&read_page, psize, pages);
+    let result = check_trees(&read_page, psize, len);
     if io_failed_cell.get() { Ok(()) } else { result }
 }
 
 fn check_trees(
     read_page: &dyn Fn(u64) -> Result<Vec<u8>, String>,
     psize: usize,
-    pages: u64,
+    len: u64,
 ) -> Result<(), String> {
     let mut best: Option<Meta> = None;
     for n in 0..2 {
@@ -129,6 +130,12 @@ fn check_trees(
     let Some(meta) = best else {
         return Ok(());
     };
+    // Before the trees: a file cut short is reported as that, not as the
+    // first page found missing.
+    if let Some(why) = emfor_format::truncated_store(len, meta.last_page, psize as u64) {
+        return Err(why);
+    }
+    let pages = len / psize as u64;
     let mut seen: HashSet<u64> = HashSet::new();
     for (name, root) in [("free list", meta.free_root), ("data", meta.main_root)] {
         if root == P_INVALID {

@@ -132,11 +132,8 @@ fn verify_store_before_start(config_path: &Path) {
     if !store.path.exists() {
         return;
     }
-    if let crate::store::Verdict::Damaged(why) =
-        crate::store::verify_existing(&store, crate::store::VERIFY_LIMIT)
-    {
-        crate::store::record_pre_start_damage(store.path, why);
-    }
+    // `Store::open` applies and logs the verdict.
+    crate::store::verify_existing(&store, crate::store::VERIFY_LIMIT);
 }
 
 async fn start(config_path: PathBuf, check_only: bool, show: bool) -> ExitCode {

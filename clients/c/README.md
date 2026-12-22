@@ -79,8 +79,9 @@ returns `EMFOR_ALL_DOWN`.
 
 `emfor_status_name` returns the status's name, such as `"NOT_FOUND"`
 (`"UNKNOWN"` for other values); the string is static.
-`emfor_last_error` returns a message about the last failed call on the
-calling thread, valid until that thread's next emfor call.
+`emfor_last_error` returns why the last `emfor_lookup` on the calling thread
+failed, or an empty string when it succeeded. It is valid until that thread's
+next emfor call.
 
 No Rust panic reaches C: an internal error is reported as
 `EMFOR_UNAVAILABLE` with a message starting `internal error`.

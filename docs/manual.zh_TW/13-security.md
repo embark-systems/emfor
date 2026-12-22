@@ -123,7 +123,7 @@ emfor 不附 SELinux 模組，也不附 AppArmor profile。在 Rocky Linux 9.9�
 daemon 會碰到的東西：
 
 - **讀：** 設定檔和 `include_dir` 裡的檔案（[第 5 章](05-configuring.md)）、祕密檔、檢查裡指定的 `ca_file`、`password_file` 和金鑰檔，以及系統的 CA 憑證（沒設 `ca_file` 的 `http` 檢查）。它也用 inotify 監看聯防祕密檔所在的目錄。
-- **讀寫：** store 目錄，預設是 `/var/lib/emfor`：`state.mdb`、`state.mdb-lock`、`state.mdb.writer`、`state.mdb-peers`，以及 store 損壞時被移開的 `state.mdb.corrupt`。它會在那裡建立檔案並 rename。
+- **讀寫：** store 目錄，預設是 `/var/lib/emfor`：`state.mdb`、`state.mdb-lock`、`state.mdb.writer`、`state.mdb-peers`，以及 store 損壞時被移開的 `state.mdb.corrupt`。啟動時還會用副本 `state.mdb.verify`（和 `state.mdb.verify-lock`）檢查 store，檢查完就刪掉。它會在那裡建立檔案並 rename。
 - **監聽：** DNS 位址（UDP 與 TCP）、metrics 位址（TCP）、`[peers]` 位址（UDP），都由設定檔指定。
 - **連線：** 每個 backend 位址，用檢查的協定（TCP；有些 plugin 用 UDP）。
 - **啟動程式：** `exec` 檢查和 plugin 會以 `emfor` 身分、在各自的 process group 裡啟動設定檔寫的程式。plugin 通常是 `/usr/bin/emfor-check`。要限制 daemon 的 policy 必須允許你寫在設定檔裡的每一支程式，而這些程式也受同一套規則限制；這通常是需要你自己加規則的地方。

@@ -254,6 +254,7 @@ systemd unit 遇到 1 和 2 不會重新啟動；FreeBSD 的 `daemon(8)` 則是�
 | `state.mdb.writer` | 0600 | 執行中的 daemon 會鎖住這個檔案。 |
 | `state.mdb-peers` | 0600 | 有 `[peers]` 時才有：密鑰記錄。 |
 | `state.mdb.corrupt` | | 被移到旁邊的損毀 store。 |
+| `state.mdb.verify`、`state.mdb.verify-lock` | | 只在啟動時出現：daemon 用來檢查 store 的副本。需要和 store 一樣大的可用空間；空間不夠時會跳過這部分檢查。 |
 
 - **daemon 不會自己建立目錄。** 套件和 unit（`StateDirectory=emfor`）會建立；手動安裝時要執行 `install -d -o emfor -g
   emfor -m 0755 /var/lib/emfor`。沒有這個目錄時會看到：

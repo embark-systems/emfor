@@ -163,8 +163,8 @@ pub extern "C" fn emfor_status_name(status: c_int) -> *const c_char {
     s.as_ptr()
 }
 
-/// Message of the last failed call on this thread (empty if none). Valid
-/// until the next emfor call on the same thread.
+/// Why the last `emfor_lookup` on this thread failed; empty when it succeeded
+/// or there was none. Valid until the next emfor call on the same thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn emfor_last_error() -> *const c_char {
     catch_unwind(|| LAST_ERROR.with(|e| e.borrow().as_ptr())).unwrap_or(c"internal error".as_ptr())

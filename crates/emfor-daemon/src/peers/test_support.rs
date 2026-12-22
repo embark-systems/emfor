@@ -105,6 +105,7 @@ pub(super) fn targets(digest: &str) -> (Targets, Arc<Recheck>) {
         "api.svc.emfor".to_string(),
         ServiceTargets {
             digest: digest.into(),
+            timeout: Default::default(),
             backends: HashMap::from([("10.0.0.11:8080".to_string(), r.clone())]),
         },
     )]));

@@ -255,6 +255,13 @@ pub fn spawn_backend(
         // yet), and check times decided by votes since then.
         let mut last_own_up: Option<bool> = None;
         let mut decided_in_row: u32 = 0;
+        // The digest of the definition the task runs, with the timeout it
+        // covers: the only part of it that changes while the task lives.
+        let digest_with = |timeout| {
+            let p = peers.peers.as_ref()?;
+            Some((timeout, p.targets.digest_with(&service, timeout)?))
+        };
+        let mut known = digest_with(settings.borrow().timeout);
         let first = first_delay(settings.borrow().interval, &mut rng);
         tokio::time::sleep(first).await;
         loop {
@@ -263,12 +270,16 @@ pub fn spawn_backend(
             let hooks = peers.peers.as_ref().filter(|_| s.peers);
             // The digest of the definition this round's check runs with,
             // taken with `s`: a reload during the check must not label its
-            // result with the new one. A service the peer task does not
-            // know yet has none: no kept result matches, so the own
-            // result stands, and nothing is sent.
-            let digest = hooks
-                .and_then(|p| p.targets.digest(&service))
-                .unwrap_or_default();
+            // result with the new one. A reload that changes the timeout
+            // reaches the peer targets before `s`; until it is in both, the
+            // digest known from before is the right one. A service the peer
+            // task does not know yet has none: no kept result matches, so
+            // the own result stands.
+            known = digest_with(s.timeout).or(known);
+            let digest = known
+                .as_ref()
+                .filter(|(timeout, _)| *timeout == s.timeout)
+                .map_or_else(String::new, |(_, digest)| digest.clone());
             let step = match hooks {
                 Some(p) => {
                     let votes = p
@@ -953,6 +964,7 @@ mod tests {
             "a".to_string(),
             crate::peers::ServiceTargets {
                 digest: DIGEST.into(),
+                timeout: Settings::default().timeout,
                 backends: std::collections::HashMap::new(),
             },
         )]));
@@ -1118,6 +1130,7 @@ mod tests {
                     "a".to_string(),
                     crate::peers::ServiceTargets {
                         digest: "e".repeat(32),
+                        timeout: Duration::from_millis(100),
                         backends: std::collections::HashMap::new(),
                     },
                 )]));
@@ -1147,6 +1160,61 @@ mod tests {
             panic!("an assigned checker sends its result");
         };
         assert_eq!(r.digest, DIGEST);
+    }
+
+    /// A reload that changes only `timeout` keeps the task and reaches the
+    /// peer targets before the task's settings. A check in between runs with
+    /// the old timeout, so its result carries the old digest.
+    #[tokio::test(start_paused = true)]
+    async fn check_between_the_steps_of_a_reload_carries_the_old_digest() {
+        let (otx, mut orx) = peer_channel();
+        let h = hooks(otx, &member(7).to_string());
+        h.quorum.set_live((5..=9).map(member));
+        let targets = h.targets.clone();
+        let old = Settings {
+            jitter: 0.0,
+            ..Settings::default()
+        };
+        let (stx, srx) = watch::channel(old);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let link = PeerLink {
+            recheck: Arc::new(Recheck::default()),
+            peers: Some(h),
+        };
+        let mut digests = || {
+            let mut sent = Vec::new();
+            while let Ok(o) = orx.try_recv() {
+                if let PeerOut::Result(r) = o {
+                    sent.push(r.digest);
+                }
+            }
+            sent.dedup();
+            sent
+        };
+        let chk = Arc::new(Switch::default());
+        let task = spawn_backend("a".into(), backend(), chk, 0, srx, tx, link);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(digests(), [DIGEST]);
+
+        let changed = Settings {
+            timeout: Duration::from_millis(100),
+            ..old
+        };
+        let new_digest = "e".repeat(32);
+        targets.replace(std::collections::HashMap::from([(
+            "a".to_string(),
+            crate::peers::ServiceTargets {
+                digest: new_digest.clone(),
+                timeout: changed.timeout,
+                backends: std::collections::HashMap::new(),
+            },
+        )]));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(digests(), [DIGEST], "the settings are still the old ones");
+        stx.send_replace(changed);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(digests(), [new_digest]);
+        task.abort();
     }
 
     fn votes(has_checkers: bool, assigned: bool, kept: &[Outcome]) -> Votes {

@@ -163,6 +163,36 @@ fn conformance_and_status_mapping_through_the_c_api() {
     assert_ne!(first, second, "too-small out_len must not advance rotation");
     assert_eq!(cstr(emfor_last_error()), "");
 
+    // Threads that look up at the same time each take one step of the
+    // rotation, whatever calls with a small buffer run between them.
+    let picks: Vec<Vec<u8>> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    (0..500)
+                        .map(|_| {
+                            c_lookup(Some("api.svc.emfor"), None, 8);
+                            let (st, out) = c_lookup(Some("api.svc.emfor"), None, 15);
+                            assert_eq!(st, emfor_status::EMFOR_OK);
+                            out
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect()
+    });
+    let mut counts = std::collections::HashMap::new();
+    for pick in &picks {
+        *counts.entry(pick).or_insert(0usize) += 1;
+    }
+    assert!(counts.len() > 1, "{counts:?}");
+    let (min, max) = (counts.values().min(), counts.values().max());
+    assert!(max.unwrap() - min.unwrap() <= 1, "{counts:?}");
+
     // Zero-length buffer is rejected before lookup.
     let (st, out) = c_lookup(Some("api.svc.emfor"), None, 0);
     assert_eq!(st, emfor_status::EMFOR_INVALID_ARGUMENT);

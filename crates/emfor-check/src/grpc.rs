@@ -706,7 +706,6 @@ mod tests {
         }
     }
 
-    // spectra-scenario: network-checks / gRPC defaults
     /// The guard ends the task it holds when it is dropped, which a bare
     /// `JoinHandle` does not (it detaches the task).
     #[tokio::test]
@@ -730,6 +729,7 @@ mod tests {
             .expect("the task kept running after the guard was dropped");
     }
 
+    // spectra-scenario: network-checks / gRPC defaults
     #[tokio::test]
     async fn sends_the_health_request() {
         let (addr, seen) = fake_server(ok(&[0x08, 0x01]), None).await;

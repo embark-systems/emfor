@@ -218,7 +218,9 @@ These are open and stated elsewhere; this page only collects them.
   changed byte in a page header. A debug build stops on an LMDB assertion
   (`SIGABRT`) instead. The daemon now checks an existing store in a child
   process before it starts any thread and moves it aside when the child dies
-  or LMDB reports damage (`state-store` spec, "Damaged store is replaced at
+  from a signal a damaged page causes, uses up its CPU time, or LMDB reports
+  damage; a child killed from outside leaves the store in place, unchecked,
+  with a warning (`state-store` spec, "Damaged store is replaced at
   start"). The same test with the check (`tools/docker-store-damage.sh`):
   0 of 75 starts with a page of random bytes, 0 of 75 with zero bytes and 0
   of 225 with a changed header byte on a 77-page store, and none of 141 of

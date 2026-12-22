@@ -265,11 +265,6 @@ impl Client {
         self.counter(service).fetch_add(1, Ordering::Relaxed)
     }
 
-    #[cfg(feature = "capi")]
-    fn peek(&self, service: &str) -> u64 {
-        self.counter(service).load(Ordering::Relaxed)
-    }
-
     pub fn lookup(&self, name: &str, affinity_key: Option<&str>) -> Result<String, Error> {
         match self.lookup_once(name, affinity_key, true) {
             // A store that was set aside as damaged may fail to read, and a
@@ -302,31 +297,42 @@ impl Client {
         } else {
             record.slow_start_ms
         };
-        let preview = pick_at(
-            record.balance,
-            &cands,
-            affinity_key,
-            prepared.site.as_deref(),
-            slow_start_ms,
-            prepared.now,
-            || self.peek(&prepared.service),
-        );
-        if preview.len() >= out_len || preview.as_bytes().contains(&0) {
-            return Ok(Err(preview));
-        }
-        let chosen = pick_at(
-            record.balance,
-            &cands,
-            affinity_key,
-            prepared.site.as_deref(),
-            slow_start_ms,
-            prepared.now,
-            || self.next(&prepared.service),
-        );
-        if chosen.len() < out_len && !chosen.as_bytes().contains(&0) {
-            Ok(Ok(chosen))
-        } else {
-            Ok(Err(chosen))
+        let mut counter = None;
+        loop {
+            // The counter value the choice was made with; `None` for the
+            // methods that use no counter.
+            let mut used = None;
+            let addr = pick_at(
+                record.balance,
+                &cands,
+                affinity_key,
+                prepared.site.as_deref(),
+                slow_start_ms,
+                prepared.now,
+                || {
+                    let n = counter
+                        .get_or_insert_with(|| self.counter(&prepared.service))
+                        .load(Ordering::Relaxed);
+                    used = Some(n);
+                    n
+                },
+            );
+            if addr.len() >= out_len || addr.as_bytes().contains(&0) {
+                return Ok(Err(addr));
+            }
+            // Take that value. When another thread took it first, choose
+            // again: its successor may be another backend.
+            match (&counter, used) {
+                (Some(c), Some(n))
+                    if c.compare_exchange(
+                        n,
+                        n.wrapping_add(1),
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    )
+                    .is_err() => {}
+                _ => return Ok(Ok(addr)),
+            }
         }
     }
 

@@ -186,6 +186,87 @@ fn damaged_store_is_replaced_at_start() {
     assert!(err.contains("is damaged") && err.contains(&store), "{err}");
 }
 
+/// A store of a daemon that ran and stopped: its directory, the store's path
+/// and LMDB's page size.
+fn stopped_store(services: &str) -> (tempfile::TempDir, PathBuf, u64) {
+    let mut d = Daemon::start(services);
+    let path = d.store();
+    let page = {
+        let r = Reader::open(&path);
+        wait_for(|| r.get("meta/heartbeat").is_some_and(|h| h != "0"));
+        u64::from(r.env.unnamed_database_stat().page_size)
+    };
+    let dir = std::mem::replace(&mut d.dir, tempfile::tempdir().unwrap());
+    let (code, err) = d.stop();
+    assert_eq!(code, 0, "{err}");
+    (dir, path, page)
+}
+
+/// Spec "Damaged store is replaced at start", truncated: the check before
+/// the start finds it first, and its warning gives both lengths.
+// spectra-scenario: state-store / Truncated store at start
+#[test]
+fn truncated_store_is_reported_with_both_lengths() {
+    let services = tcp_service("api.svc.emfor", "127.0.0.1:1");
+    let (dir, path, page) = stopped_store(&services);
+    let len = std::fs::metadata(&path).unwrap().len();
+    let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.set_len(len - page).unwrap();
+    drop(f);
+    let corrupt = dir.path().join("state.mdb.corrupt");
+    let d = Daemon::start_in(dir, &services, &[]);
+    d.wait_log("emfor started");
+    assert_eq!(std::fs::metadata(&corrupt).unwrap().len(), len - page);
+    let (code, err) = d.stop();
+    assert_eq!(code, 0, "{err}");
+    let want = format!("truncated: {} bytes, LMDB records ", len - page);
+    assert!(err.contains(&want), "{err}");
+}
+
+/// A parent that ignores `SIGCHLD` passes that on, and the kernel then
+/// drops the exit status of the check's child: the daemon must still see it.
+#[test]
+fn store_check_works_when_sigchld_is_ignored() {
+    let services = tcp_service("api.svc.emfor", "127.0.0.1:1");
+    let (dir, path, page) = stopped_store(&services);
+    // Zeroed meta pages: the page check leaves them to LMDB in the child.
+    let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.write_all(&vec![0u8; 2 * page as usize]).unwrap();
+    drop(f);
+    let log = dir.path().join("log");
+    let mut command = Command::new(cargo_bin("emfor"));
+    command
+        .arg("server")
+        .arg("--config")
+        .arg(dir.path().join("emfor.toml"))
+        .env_remove("RUST_LOG")
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&log).unwrap());
+    // Not `trap '' CHLD` in a shell: dash does not pass that on.
+    // SAFETY: `signal` is async-signal-safe.
+    unsafe {
+        use nix::sys::signal::{SigHandler, signal};
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(|| {
+            signal(Signal::SIGCHLD, SigHandler::SigIgn)?;
+            Ok(())
+        })
+    };
+    let mut child = command.spawn_locked().unwrap();
+    let read = || std::fs::read_to_string(&log).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !read().contains("emfor started")
+        && child.try_wait().unwrap().is_none()
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM);
+    assert!(child.wait().unwrap().success(), "{}", read());
+    // The child's verdict, not the error of the daemon's own open.
+    assert!(read().contains("LMDB reported damage"), "{}", read());
+}
+
 /// How one data page of a store is damaged in
 /// [`damaged_data_page_does_not_end_the_daemon`].
 #[derive(Clone, Copy, Debug)]

@@ -7,7 +7,9 @@
   started the tasks of new ones, and only then published the targets (and so
   their digests). A check that started in between could report its result with
   the digest of the old definition, or with none. The targets are published
-  first now. Found by reading the code; no run showed it.
+  first now, and a kept task that checks before its new `timeout` arrives keeps
+  the digest of the definition it still runs. Found by reading the code; no run
+  showed it.
 - **`/metrics`: a source the `allow` list refuses no longer uses the permits of
   the allowed ones.** The 16 connection permits were taken before the `allow`
   check, and a refused connection kept its permit while the 403 was written
@@ -55,9 +57,12 @@
   or `SIGBUS` when it read or wrote it (a test on 2026-12-06, Linux arm64,
   release build: 71 of 216 starts). The daemon now reads the pages of the file
   and checks their structure, and opens the store in a child process (on a copy
-  of the file) before it starts any thread; when either fails or the child dies
-  from a signal, the store is moved to `<path>.corrupt` as for damage LMDB
-  reports, and the daemon starts with a new store. The same test then ended
+  of the file) before it starts any thread; when either fails, or the child dies
+  from a signal a damaged page causes or uses up its CPU time, the store is
+  moved to `<path>.corrupt` as for damage LMDB reports, and the daemon starts
+  with a new store. A child that is killed from outside or waits for a stalled
+  disk is not a verdict: the store is kept and a warning says that it was not
+  checked. The same test then ended
   none of 375 starts (and none of 423 on a store of another shape). Only damage
   already in the file at start is covered. The check was not measurably slower
   (8000 backends: 32 ms against 38 ms to start). The check holds the writer lock, so a
@@ -84,7 +89,8 @@
   `rustls` 0.23.49, `rcgen` 0.14.12, `tokio-postgres` 0.7.19,
   `postgres-protocol` 0.6.13, `postgres-types` 0.2.15, `rand` 0.10.5,
   `aws-lc-rs` 1.20.0 (with `aws-lc-sys` 0.48.0), `tokio` 1.54.2, `tracing`
-  0.1.45 and `tracing-subscriber` 0.3.24.
+  0.1.45, `tracing-subscriber` 0.3.24, `http` 1.6.0, and for the HTTP/3 part of
+  the `quic` check `h3` 0.0.9 and `h3-quinn` 0.0.12.
 
 - **`sha2` 0.11.3 instead of 0.11.2.** 0.8.1 is built with `sha2` 0.11.2,
   which its authors yanked from crates.io on 2026-11-25 (0.11.3 is the fix; the

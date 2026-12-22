@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use tokio::sync::Notify;
 
@@ -45,6 +46,9 @@ impl Recheck {
 #[derive(Debug, Clone, Default)]
 pub struct ServiceTargets {
     pub digest: String,
+    /// The check timeout `digest` covers: the one part of the definition a
+    /// reload changes under a running backend task.
+    pub timeout: Duration,
     pub backends: HashMap<String, Arc<Recheck>>,
 }
 
@@ -69,6 +73,17 @@ impl Targets {
     /// This daemon's digest of `service`.
     pub fn digest(&self, service: &str) -> Option<String> {
         self.service(service, |s| s.digest.clone())
+    }
+
+    /// The digest of `service` for a check that runs with `timeout`. `None`
+    /// also when the definition here has another timeout: a reload changes
+    /// it here and in the task's settings one after the other, and a check
+    /// that starts in between must not carry the digest of the other one.
+    pub fn digest_with(&self, service: &str, timeout: Duration) -> Option<String> {
+        self.service(service, |s| {
+            (s.timeout == timeout).then(|| s.digest.clone())
+        })
+        .flatten()
     }
 
     /// What this daemon has for the `service`, `digest` and `backend` a
