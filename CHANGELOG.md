@@ -64,9 +64,10 @@
   disk is not a verdict: the store is kept and a warning says that it was not
   checked. The same test then ended
   none of 375 starts (and none of 423 on a store of another shape). Only damage
-  already in the file at start is covered. The check was not measurably slower
-  (8000 backends: 32 ms against 38 ms to start). The check holds the writer lock, so a
-  store that another daemon is using is left alone. The copy needs as much free
+  already in the file at start is covered. The check adds about 30 ms
+  to the start with 8000 backends (63 ms against 34 ms), less with a smaller
+  store. It holds the writer lock, so a store that another daemon is using is
+  left alone. The copy needs as much free
   space as the store. No new command or setting.
 - **An invalid plugin line is logged cut and escaped, error text included.**
   The daemon quoted the first 200 characters of a stdout line that was not a

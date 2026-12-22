@@ -142,8 +142,8 @@ const DAMAGED_EXIT: i32 = 3;
 /// How much CPU time the verification child may use before the store is taken
 /// for damaged (a damaged page can also make LMDB loop), plus one second per
 /// 20 MiB of the file. CPU time, not time on the clock: a disk that stalls
-/// says nothing about the file. The check of an 8000-backend
-/// store took a few milliseconds at most (docs/deploy/daemon.md).
+/// says nothing about the file. The check of an 8000-backend store took about
+/// 30 ms (docs/deploy/daemon.md).
 pub const VERIFY_LIMIT: Duration = Duration::from_secs(10);
 
 /// The child may take this many times its CPU limit on the clock. After that

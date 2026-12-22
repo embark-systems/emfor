@@ -21,10 +21,14 @@ exec docker run --rm -v "$root":/src:ro -w /work \
     set -eu
     git config --global --add safe.directory /src
     rm -rf /work/src && mkdir -p /work/src
+    # -m: the files get the time of now. Cargo compares only times, and with
+    # the times of the source it takes the binary of an earlier run for this
+    # one when the source is older than that build: with EMFOR_BASELINE, or
+    # when a file was changed while that build ran.
     if [ -n "$BASELINE" ]; then
-      git -C /src archive "$BASELINE" | tar -x -C /work/src
+      git -C /src archive "$BASELINE" | tar -x -m -C /work/src
     else
-      tar -C /src --exclude=./target --exclude=./.git -c . | tar -x -C /work/src
+      tar -C /src --exclude=./target --exclude=./.git -c . | tar -x -m -C /work/src
     fi
     cd /work/src && cargo build --release -p emfor-daemon 2>&1 | tail -2
     cp /src/tools/store-damage-test.py /work/t.py
