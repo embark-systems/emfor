@@ -2,126 +2,178 @@
 
 ## Unreleased
 
-- **New `emfor store-check` subcommand and `store_pages` fuzz target.**
-  `emfor store-check [--path <path>] [--config <path>]` checks an LMDB store
-  file's page structure read-only without taking the writer lock or moving
-  files. It is stricter than the daemon's start check (which keeps its
-  existing rules): both meta pages must be valid with the same page size. It
-  follows symlinks, refuses directories and FIFOs, retries up to 3 times if
-  the file changes, re-checks once after ~200 ms on damage, preserves exit
-  codes on broken pipes, and exits `0` (page check passed), `1` (confirmed
-  damage or truncation), or `2` (unrecognized format, missing/unreadable target,
-  I/O error, bad config/arguments, or unstable file). A `store_pages` fuzz
-  target covers both rule sets; `tools/docker-fuzz.sh` now fails on target
-  errors and ignores empty `artifacts/` directories.
-- **A reload publishes the new check targets before it tells the check tasks.**
-  `Supervisor::sync` sent the new settings to the tasks of kept services and
-  started the tasks of new ones, and only then published the targets (and so
-  their digests). A check that started in between could report its result with
-  the digest of the old definition, or with none. The targets are published
-  first now, and a kept task that checks before its new `timeout` arrives keeps
-  the digest of the definition it still runs. Found by reading the code; no run
-  showed it.
-- **`/metrics`: a source the `allow` list refuses no longer uses the permits of
-  the allowed ones.** The 16 connection permits were taken before the `allow`
-  check, and a refused connection kept its permit while the 403 was written
-  (up to 5 s), so 16 slow connections from a refused address could keep
-  Prometheus out. Refused sources have 16 permits of their own now. The request
-  head is also searched only from the bytes read since the last read. Found by
-  reading the code; no run showed it.
-- **A plugin answer with a `reason` that is not a string ends the check with
-  `invalid plugin response`.** The whole line failed to parse, was logged and
-  dropped, and the call waited for its timeout and counted towards a stall.
-  Callers still waiting when a plugin is stopped are released too.
-- **The C API and the wrappers.** `emfor_lookup` clears the message of
-  `emfor_last_error()` when it succeeds, refuses `out_len` 0 before it looks
-  anything up, answers
-  `EMFOR_INCOMPATIBLE` when the stored address holds a NUL byte (a C string
-  would have ended at it), and checks that the address fits before it advances
-  the round-robin counter: a call with a buffer that is too small used to
-  move it. The Python wrapper decodes the address as UTF-8 (it was ASCII and
-  raised on anything else), the Perl one reads a tied or magic argument before
-  it tests it, and the PHP one returns after it throws.
-- **Checks end their connections within a bound.** After the answer,
-  `ldap`, `redis` and `smtp` wait at most 200 ms for the unbind, the shutdown
-  or `QUIT`, and `mysql` waits at most `QUIT_TIMEOUT` for `disconnect`; the
-  outer timeout was the only limit before. A `quic` check that times out
-  closes the connection with `H3_NO_ERROR` and ends its control task (as the
-  `grpc` entry below does for its task). `replica` counts a lag of NaN as
-  unknown, and the `mysql` message names the replica status column that was
-  not a number. The length arithmetic of the BER and RESP readers is checked.
-- **Smaller fixes in the daemon.** The log escapes the values of a changed
-  `[peers]` field and the answer of a plugin that fails the handshake; `lookup`,
-  `status` and the check before the start refuse a configuration path that is
-  not a regular file instead of waiting on a FIFO; the exec checker kills its
-  child when the check is dropped; a quorum verdict that has nothing new still
-  updates the disagreement it reports, and `update_silent` honours the time a
-  mismatch is kept; the store check removes its copy after a signal or a
-  timeout too; `kqueue` registration retries after `EINTR`; the peer key record
-  is written by one background thread at a time; the counters of the peer
-  messages sent count the recipients of the batches that were encoded, not every
-  other peer; `smooth_latency` and the
-  store size do not overflow; a system root store with no usable certificate is
-  an error; the tier explanation of a lookup is linear in the backends, and the
-  SOA record of an answer is built only when the answer uses it.
+### New
+
 - **The daemon checks an existing store before it starts.** A data page of the
   store damaged in a way LMDB does not report ended the daemon with `SIGSEGV`
   or `SIGBUS` when it read or wrote it (a test on 2026-12-06, Linux arm64,
   release build: 71 of 216 starts). The daemon now reads the pages of the file
-  and checks their structure, and opens the store in a child process (on a copy
-  of the file) before it starts any thread; when either fails, or the child dies
-  from a signal a damaged page causes or uses up its CPU time, the store is
-  moved to `<path>.corrupt` as for damage LMDB reports, and the daemon starts
-  with a new store. A child that is killed from outside or waits for a stalled
-  disk is not a verdict: the store is kept and a warning says that it was not
-  checked. The same test then ended
-  none of 375 starts (and none of 423 on a store of another shape). Only damage
-  already in the file at start is covered. The check adds about 30 ms
-  to the start with 8000 backends (63 ms against 34 ms), less with a smaller
-  store. It holds the writer lock, so a store that another daemon is using is
-  left alone. The copy needs as much free
-  space as the store. No new command or setting.
-- **An invalid plugin line is logged cut and escaped, error text included.**
-  The daemon quoted the first 200 characters of a stdout line that was not a
-  response, written with escapes, but added the parser's error as it was; for an
-  unknown `type` that error holds the whole value (up to the 65536-byte line
-  limit, with line feeds and text-direction controls), so a plugin could write
-  log lines of its own. The error is now cut to 200 characters and written with
-  escapes as well.
+  and checks their structure. Then, before it starts any thread, a child
+  process opens and reads the store and rewrites its keys on a copy of the
+  file. When either step fails, or the child dies from a signal a damaged page
+  causes or uses up its CPU time, the store is moved to `<path>.corrupt` as for
+  damage LMDB reports, and the daemon starts with a new store. A child that is
+  killed from outside or waits for a stalled disk is not a verdict: the store
+  is kept and a warning says that it was not checked. The same test then ended
+  none of 375 starts (and none of 423 on a store of another shape).
+  - Only damage already in the file at start is covered. A page damaged while
+    the daemon runs can still end it.
+  - The copy is `<path>.verify` (with `<path>.verify-lock`), deleted after the
+    check. It needs as much free space as the store; without it that part of
+    the check is skipped.
+  - The check adds about 30 ms to the start with 8000 backends (63 ms against
+    34 ms), less with a smaller store. It holds the writer lock, so a store that
+    another daemon is using is left alone. It has no setting.
+  - `tools/docker-store-damage.sh` repeats the test, and
+    `tools/store-damage-running.py` measures damage while the daemon runs.
+
+- **`emfor store-check` checks a store file by hand.**
+  `emfor store-check [--path <path>]` checks the page structure of a store, for
+  example of a `state.mdb.corrupt`, without changing it and without the writer
+  lock; without `--path` it takes `[store] path` from the config. It exits `0`
+  when the page check passed, `1` when a second check about 200 ms later
+  confirmed the damage, and `2` when the file is not an LMDB store, cannot be
+  read or kept changing, or for a wrong option or config. It is stricter than
+  the check at start: both meta pages must be valid. A passed check does not
+  say that the daemon accepts the schema version or the values. Chapter 12 of
+  the manual says what to do for each exit status.
+
+### Fixes
+
+- **A reload publishes the new check targets before it tells the check tasks.**
+  With `[peers]`, a check that started in between could report its result to
+  the peers with the digest of the old definition, or, for a new service, not
+  send it at all. The targets are published first now, and a kept task that
+  checks before its new `timeout` arrives keeps the digest of the definition it
+  still runs. Found by reading the code; no run showed it.
+
+- **With `[peers]`, a disagreement follows this daemon's own result.**
+  `emfor_peer_disagreements` and the log line about a backend that is down at
+  the peers but up here kept their old value until a new `down` vote arrived or
+  the own check failed. Now an own `up` sets the disagreement and an own
+  `error` clears it at once. A member with another definition of a service is
+  also kept from counting as a silent checker for 60 seconds after the last
+  mismatch; an older mismatch could still count until the next peer summary.
+
+- **`/metrics`: a source the `allow` list refuses no longer uses the permits of
+  the allowed ones.** The 16 connection permits were taken before the `allow`
+  check, and a refused connection kept its permit while the 403 was written
+  (up to 5 s), so 16 slow connections from a refused address could keep
+  Prometheus out. Refused sources have 16 permits of their own now. Found by
+  reading the code; no run showed it.
+
+- **`lookup` and `status` read only a regular file as the config,** as `server`
+  and `check-config` already did, instead of waiting on a FIFO. So a config
+  from a pipe (`--config <(...)`) no longer works with them; write it to a file
+  first. When the file cannot be opened they name the kind of error
+  (`cannot read <path>: entity not found`), without the error number of the
+  system.
+
+- **Plugins.** An answer with a `reason` that is not a string ends the check
+  with `invalid plugin response`; before, the whole line was logged and
+  dropped, and the call waited for its timeout and counted towards a stall.
+  Callers still waiting when a plugin is stopped are released.
+
+- **Log lines are escaped in two more places.** For a plugin line that is not a
+  response, the daemon escaped the quoted line but added the parser's error as
+  it was; for an unknown `type` that error holds the whole value (up to the
+  65536-byte line limit, with line feeds and text-direction controls), so a
+  plugin could write log lines of its own. The error is now cut to 200
+  characters and escaped as well. The values of a changed `[peers]` field are
+  escaped too.
+
+- **The C API and the wrappers.** `emfor_lookup` clears the message of
+  `emfor_last_error()` when it succeeds, refuses `out_len` 0 before it looks
+  anything up, and answers `EMFOR_INCOMPATIBLE` when the stored address holds a
+  NUL byte (a C string would have ended at it). It also checks that the address
+  fits before it advances the round-robin counter: a call with a buffer that is
+  too small used to move it. The Python wrapper decodes the address as UTF-8
+  (it was ASCII and raised on anything else).
+
+- **Checks end their connections within a bound.** After the answer, `ldap`,
+  `redis` and `smtp` wait at most 200 ms and `mysql` at most 1 s for the
+  connection to close. Before, only the `timeout` of the check ended that wait,
+  so a backend that had answered but stalled at the close was `down` with
+  `timeout`; its answer counts now, if the check's `timeout` leaves room for
+  the wait. A `quic` check that times out closes its connection and ends its
+  control task.
 
 - **A `grpc` check that times out ends its connection task.** The task that
   runs the HTTP/2 connection was ended only when the call finished; when the
-  check's timeout dropped the call first, the task was only detached and lived
-  as long as the connection did. A backend that stops reading could keep it,
-  and its file descriptor, after each timed-out check (found by reading the
-  code; no run showed a leak).
+  check's timeout dropped the call first, the task lived as long as the
+  connection did. A backend that stops reading could keep it, and its file
+  descriptor, after each timed-out check (found by reading the code; no run
+  showed a leak).
+
+- **Clearer results of some checks.** With `role = "replica"` and `max_lag`, a
+  lag of NaN is `down` with `replication: lag unknown`; it counted as 0 seconds
+  before. The `mysql` message for a lag that is not a number names the column
+  the server sent; it always said `Seconds_Behind_Master`. A verified TLS check
+  without `ca_file` on a host where no system CA certificate is usable ends in
+  `error` with `tls: no usable system CA certificates found; set ca_file`;
+  before, it went on with an empty trust store and blamed the backend.
+
+- **Smaller fixes.** Registering with `kqueue` is tried again after `EINTR`; one
+  background thread at a time writes the peer key record; the smoothed latency,
+  the store size and the lengths read by the BER and RESP parsers cannot
+  overflow; and explaining the tiers of a lookup takes time linear in the
+  number of backends.
+
+### Dependencies
 
 - **`serde_json` 1.0.157 and `serde` 1.0.230.** 0.8.1 is built with
   `serde_json` 1.0.154, for which RustSec published RUSTSEC-2026-0649, 0650 and
-  0659, and with `serde` 1.0.229, which was yanked from crates.io. Also updated:
-  `rustls` 0.23.49, `rcgen` 0.14.12, `tokio-postgres` 0.7.19,
-  `postgres-protocol` 0.6.13, `postgres-types` 0.2.15, `rand` 0.10.5,
-  `aws-lc-rs` 1.20.0 (with `aws-lc-sys` 0.48.0), `tokio` 1.54.2, `tracing`
-  0.1.45, `tracing-subscriber` 0.3.24, `http` 1.6.0, and for the HTTP/3 part of
-  the `quic` check `h3` 0.0.9 and `h3-quinn` 0.0.12.
+  0659, and with `serde` 1.0.229, which was yanked from crates.io.
 
 - **`sha2` 0.11.3 instead of 0.11.2.** 0.8.1 is built with `sha2` 0.11.2,
   which its authors yanked from crates.io on 2026-11-25 (0.11.3 is the fix; the
   changelog of `sha2` does not give a reason for the yank). The 0.11.3 fixes
   are for `aarch64` big-endian, an explicitly selected `aarch64-sha2` backend
   and 32-bit RISC-V, none of which emfor builds or selects. emfor uses SHA-256
-  only (the `sha256=` of a read config file, the key derivation and MAC of peer
-  messages, the secret fingerprint, the quorum's service hash, the `mongodb`
-  check's SCRAM). A comparison of 0.11.2 and 0.11.3 on arm64 (604 input lengths
-  with the default and the soft backend, and 13 of them against `shasum`) found
-  no difference; the x86-64 `avx2` SHA-512 backend, which 0.11.2 changed, was
-  not run. Nothing to do for a 0.8.1 install.
+  only. A comparison of 0.11.2 and 0.11.3 on arm64 (604 input lengths with the
+  default and the soft backend, and 13 of them against `shasum`) found no
+  difference; the x86-64 `avx2` SHA-512 backend, which 0.11.2 changed, was not
+  run. Nothing to do for a 0.8.1 install.
+
+- **Other updates:** `pin-project-lite` 0.2.19 (0.2.17, which 0.8.1 is built
+  with, was yanked too), `rustls` 0.23.49, `rcgen` 0.14.12, `tokio-postgres`
+  0.7.19, `postgres-protocol` 0.6.13, `postgres-types` 0.2.15, `rand` 0.10.5,
+  `aws-lc-rs` 1.20.0 (with `aws-lc-sys` 0.48.0), `tokio` 1.54.2, `tracing`
+  0.1.45, `tracing-subscriber` 0.3.24, `http` 1.6.0, and for the HTTP/3 part of
+  the `quic` check `h3` 0.0.9 and `h3-quinn` 0.0.12.
+
+### Documentation and tests
+
+- **What a client does with a damaged store is stated correctly.** SECURITY.md
+  and the threat model said that no store content can crash a client. That
+  holds for damage LMDB reports and for a truncated file, which end in an error
+  code. A data page damaged in a way LMDB does not report can end the
+  application with `SIGBUS` (8 of 333 trials on 2026-12-06; none gave a wrong
+  address). The clients did not change in this.
+
+- **The manual says where to get the packages.** From 0.8.1 on, a GitHub
+  Release carries the deb and rpm of emfor and `libemfor` for x86-64 and arm64
+  with a `SHA256SUMS`. Chapters 2, 4 and 5 now say so, and chapter 4 shows how
+  to check a download. The packages are not signed and not in an apt or dnf
+  repository.
+
+- **Smaller corrections.** docs/deploy/daemon.md suggests `[store] sync = true`
+  for a host that can lose power (the default is unchanged). The threat model
+  says that a peer `secret_file` with an unsafe mode or owner is refused; it
+  read as if every credential file only gave a warning. New:
+  docs/casa-assessment.md, an assessment of emfor against CASA, and
+  docs/release-signing.md, the maintainer's notes on signing releases (both in
+  Chinese; releases are not signed).
 
 - **The plugin tests against real servers run every week.**
   `tests/plugins/run.sh` is a job of the Integrations workflow now. Before, it
   was run by hand when a change touched a plugin, and the last record of a run
   before 0.8.1 was from 2026-11-15. It passed on 2026-12-06 (13 plugins), on
   arm64 locally and on x86-64 in the workflow.
+
+- **A seventh fuzz target, `store_pages`,** runs the page checks of the daemon
+  and of `emfor store-check`. `tools/docker-fuzz.sh` now fails when a target
+  fails, and no longer takes an empty `artifacts/` directory for a crash.
 
 ## 0.8.1 — 2026-11-30
 
