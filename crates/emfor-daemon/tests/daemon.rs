@@ -2655,3 +2655,62 @@ fn store_check_stdout_broken_pipe_and_full_disk() {
         assert!(err.contains("cannot write the output"), "{err}");
     }
 }
+
+/// The messages of the exit statuses 1 and 2 go to standard error; when that
+/// cannot be written, the status still tells the result. `eprint!` would
+/// panic and exit with 101.
+#[test]
+fn store_check_keeps_the_exit_status_when_stderr_cannot_be_written() {
+    let services = tcp_service("api.svc.emfor", "127.0.0.1:1");
+    let (dir, path, page) = stopped_store(&services);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.truncate(bytes.len() - page as usize);
+    let damaged = dir.path().join("damaged.mdb");
+    std::fs::write(&damaged, bytes).unwrap();
+    let missing = dir.path().join("missing.mdb");
+    let bad_config = dir.path().join("missing.toml");
+
+    let cases: [(&str, &Path, i32); 3] = [
+        ("--path", &damaged, 1),
+        ("--path", &missing, 2),
+        ("--config", &bad_config, 2),
+    ];
+    for (option, file, want) in cases {
+        // A socket whose other end is already closed: every write fails with
+        // EPIPE, whatever the timing.
+        let (stderr, other_end) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(other_end);
+        let status = Command::new(cargo_bin("emfor"))
+            .args(["store-check", option])
+            .arg(file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::os::fd::OwnedFd::from(stderr))
+            .spawn_locked()
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(status.code(), Some(want), "{option} {}", file.display());
+    }
+
+    // Both outputs on a full disk (Linux only: /dev/full): the message about
+    // the failed write cannot be written either.
+    #[cfg(target_os = "linux")]
+    {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let status = Command::new(cargo_bin("emfor"))
+            .args(["store-check", "--path"])
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(full.try_clone().unwrap())
+            .stderr(full)
+            .spawn_locked()
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(status.code(), Some(2));
+    }
+}

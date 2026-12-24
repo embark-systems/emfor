@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crate::cli::write_stdout;
+use crate::cli::{write_stderr, write_stdout};
 use crate::config;
 use crate::store_pages::{CheckOutcome, inspect_open_file};
 
@@ -175,7 +175,7 @@ pub fn main(config_path: &Path, args: &StoreCheckArgs) -> ExitCode {
     let path = match target_path(config_path, args) {
         Ok(p) => p,
         Err(msg) => {
-            eprintln!("{msg}");
+            write_stderr(&format!("{msg}\n"));
             return ExitCode::from(EXIT_FAILURE);
         }
     };
@@ -189,7 +189,7 @@ pub fn main(config_path: &Path, args: &StoreCheckArgs) -> ExitCode {
             return exit;
         }
     } else {
-        eprint!("{line}");
+        write_stderr(&line);
     }
     ExitCode::from(code)
 }

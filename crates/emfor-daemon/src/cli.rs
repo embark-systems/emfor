@@ -338,10 +338,18 @@ pub(crate) fn write_stdout(text: &str, fail: u8) -> Result<(), ExitCode> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         Err(e) => {
-            eprintln!("cannot write the output: {e}");
+            write_stderr(&format!("cannot write the output: {e}\n"));
             Err(ExitCode::from(fail))
         }
     }
+}
+
+/// Write `text` to standard error. A failed write is ignored: there is no
+/// other place to report it, and the exit status still tells the result.
+/// `eprint!` would panic and exit with 101.
+pub(crate) fn write_stderr(text: &str) {
+    use std::io::Write;
+    let _ = std::io::stderr().lock().write_all(text.as_bytes());
 }
 
 /// What `load` read besides the main file: the files, only when
