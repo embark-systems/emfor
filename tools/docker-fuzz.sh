@@ -19,10 +19,11 @@ exec docker run --rm -v "$root":/src -w /src/fuzz \
     set -eu
     rustup toolchain install nightly --profile minimal >/dev/null
     command -v cargo-fuzz >/dev/null || cargo install cargo-fuzz --locked --version 0.13.2
-    mkdir -p corpus/plugins corpus/peers corpus/dns
+    mkdir -p corpus/plugins corpus/peers corpus/dns corpus/store_pages
     run() { t=$1; shift; cargo +nightly fuzz run -O "$t" "$@" -- -max_total_time=$SECS 2>&1 | tail -3; }
     cargo +nightly fuzz run -O plugins corpus/plugins seeds/plugins -- -len_control=0 -max_total_time=$SECS 2>&1 | tail -3
     cargo +nightly fuzz run -O peers corpus/peers seeds/peers -- -max_total_time=$SECS 2>&1 | tail -3
     cargo +nightly fuzz run -O dns corpus/dns seeds/dns -- -max_total_time=$SECS 2>&1 | tail -3
+    cargo +nightly fuzz run -O store_pages corpus/store_pages seeds/store_pages -- -len_control=0 -max_total_time=$SECS 2>&1 | tail -3
     for t in metrics plugin_line config; do run "$t"; done
     test -z "$(ls artifacts 2>/dev/null)" && echo "no artifacts"'

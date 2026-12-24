@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **New `emfor store-check` subcommand and `store_pages` fuzz target.**
+  `emfor store-check [--path <path>] [--config <path>]` runs the read-only
+  LMDB page-structure check offline without taking the writer lock or moving
+  files: it checks both meta pages, follows symlinks while refusing
+  directories and FIFOs, retries on concurrent modifications (with a 200 ms
+  re-check before confirming damage), preserves exit codes on broken pipes,
+  and exits `0` (page check passed), `1` (confirmed damage or truncation),
+  or `2` (unrecognized format, missing/unreadable/non-regular target, I/O
+  error, invalid config/arguments, or unstable file). `store_pages` is now
+  public with `check_bytes`, `inspect_open_file` and `inspect_file`, and has
+  a fuzz target in `fuzz/fuzz_targets/store_pages.rs` seeded with a
+  4096-byte-page store covering branch and overflow pages.
 - **A reload publishes the new check targets before it tells the check tasks.**
   `Supervisor::sync` sent the new settings to the tasks of kept services and
   started the tasks of new ones, and only then published the targets (and so

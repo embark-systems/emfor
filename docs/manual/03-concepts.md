@@ -14,7 +14,7 @@ ends with a pointer to the chapter that has the details.
 | Client libraries | `libemfor` (C, built from the Rust crate `emfor-client`) and wrappers for Go, Python, Perl and PHP. A lookup reads the store and picks one backend. |
 | DNS server | Optional. Answers A, AAAA and SRV queries for the services, from the daemon's memory. |
 | `emfor-check` | A plugin program with checks for databases and network protocols. |
-| `emfor status`, `emfor lookup`, `emfor check-config` | Commands to see what the daemon publishes, what a lookup would return, and whether a config is valid. |
+| `emfor status`, `emfor lookup`, `emfor check-config`, `emfor store-check` | Commands to see what the daemon publishes, what a lookup would return, whether a config is valid, and whether a store file passes the offline page check. |
 | `/metrics` | Optional Prometheus endpoint. |
 
 There is no central server. Each host has its own daemon, its own config and

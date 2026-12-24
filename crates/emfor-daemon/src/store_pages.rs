@@ -74,66 +74,217 @@ fn parse_meta(page: &[u8]) -> Option<Meta> {
     })
 }
 
-/// Check the file at `path`. `Ok(())` when every reachable page is sound or
-/// the file is not in the format this check knows (then LMDB decides);
-/// `Err` names the first page that is not.
+/// Outcome of checking an LMDB store file's page structure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckOutcome {
+    /// Both meta pages are valid and every reachable page passed validation.
+    Valid,
+    /// The file is truncated or a reachable page/meta page is damaged.
+    Damaged(String),
+    /// The file is empty, not in a supported LMDB format, or both meta pages
+    /// are unrecognizable (for example, all zero).
+    Unrecognized(String),
+    /// Opening or reading the file failed with a non-EOF I/O error.
+    IoError(String),
+}
+
+enum ReadErr {
+    Damaged(String),
+    Io(String),
+}
+
+impl ReadErr {
+    fn into_outcome(self) -> CheckOutcome {
+        match self {
+            ReadErr::Damaged(why) => CheckOutcome::Damaged(why),
+            ReadErr::Io(why) => CheckOutcome::IoError(why),
+        }
+    }
+}
+
+/// Check the file at `path` for the daemon's start-time verification.
+/// `Ok(())` when every reachable page is sound or the file cannot be read or
+/// recognized (left to LMDB in the verification child); `Err` names the first
+/// page that is damaged.
 pub fn check_file(path: &Path) -> Result<(), String> {
-    // A file that cannot be read (permission, too many open files, a disk
-    // error) is not a file that is damaged: the check is skipped and
-    // `Store::open` reports what it always did.
-    let Ok(file) = File::open(path) else {
-        return Ok(());
+    match inspect_file(path) {
+        CheckOutcome::Damaged(why) => Err(why),
+        CheckOutcome::Valid | CheckOutcome::Unrecognized(_) | CheckOutcome::IoError(_) => Ok(()),
+    }
+}
+
+/// Check the file at `path`, opening it once via `emfor_tls::open_regular`
+/// (follows symlinks, does not block on FIFOs, rejects directories and other
+/// non-regular files).
+pub fn inspect_file(path: &Path) -> CheckOutcome {
+    let (file, _) = match emfor_tls::open_regular(path) {
+        Ok(opened) => opened,
+        Err(e) => return CheckOutcome::IoError(format!("{}: {e}", path.display())),
     };
-    let Ok(meta) = file.metadata() else {
-        return Ok(());
+    inspect_open_file(&file)
+}
+
+/// Check an already-opened regular store file handle, returning the full
+/// [`CheckOutcome`].
+pub fn inspect_open_file(file: &File) -> CheckOutcome {
+    let meta = match file.metadata() {
+        Ok(m) => m,
+        Err(e) => return CheckOutcome::IoError(format!("metadata: {e}")),
     };
     let len = meta.len();
-    let mut head = vec![0u8; 4096];
-    if file.read_exact_at(&mut head, 0).is_err() {
-        return Ok(());
+    if len == 0 {
+        return CheckOutcome::Unrecognized("file is empty".into());
     }
-    // The page size is in the first meta page (`mm_dbs[0].md_pad`).
-    let psize = u32_at(&head, PAGE_HEADER + 24) as usize;
-    if !(512..=65536).contains(&psize) || !psize.is_power_of_two() || len < 2 * psize as u64 {
-        return Ok(());
+    let probe_len = (len as usize).min(4096);
+    let mut head = vec![0u8; probe_len];
+    if let Err(e) = file.read_exact_at(&mut head, 0) {
+        return if e.kind() == std::io::ErrorKind::UnexpectedEof {
+            CheckOutcome::Damaged(format!("page 0: {e}"))
+        } else {
+            CheckOutcome::IoError(format!("page 0: {e}"))
+        };
     }
-    let io_failed_cell = std::cell::Cell::new(false);
-    let read_page = |n: u64| -> Result<Vec<u8>, String> {
+    let psize = match determine_page_size(&head, len) {
+        Ok(ps) => ps,
+        Err(outcome) => return outcome,
+    };
+    let read_page = |n: u64| -> Result<Vec<u8>, ReadErr> {
+        let off = n
+            .checked_mul(psize as u64)
+            .ok_or_else(|| ReadErr::Damaged(format!("page {n}: offset overflow")))?;
         let mut b = vec![0u8; psize];
-        file.read_exact_at(&mut b, n * psize as u64).map_err(|e| {
-            // Only a page past the end of the file is damage; any other
-            // read error says nothing about the file.
-            if e.kind() != std::io::ErrorKind::UnexpectedEof {
-                io_failed_cell.set(true);
+        file.read_exact_at(&mut b, off).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                ReadErr::Damaged(format!("page {n}: {e}"))
+            } else {
+                ReadErr::Io(format!("page {n}: {e}"))
             }
-            format!("page {n}: {e}")
         })?;
         Ok(b)
     };
-    let result = check_trees(&read_page, psize, len);
-    if io_failed_cell.get() { Ok(()) } else { result }
+    check_trees(&read_page, psize, len)
+}
+
+/// Check an in-memory store image without touching the filesystem (used by
+/// the `store_pages` fuzz target and unit tests).
+pub fn check_bytes(data: &[u8]) -> CheckOutcome {
+    let len = data.len() as u64;
+    if len == 0 {
+        return CheckOutcome::Unrecognized("file is empty".into());
+    }
+    let probe_len = data.len().min(4096);
+    let psize = match determine_page_size(&data[..probe_len], len) {
+        Ok(ps) => ps,
+        Err(outcome) => return outcome,
+    };
+    let read_page = |n: u64| -> Result<Vec<u8>, ReadErr> {
+        let off = n
+            .checked_mul(psize as u64)
+            .and_then(|o| usize::try_from(o).ok())
+            .ok_or_else(|| ReadErr::Damaged(format!("page {n}: offset overflow")))?;
+        let end = off
+            .checked_add(psize)
+            .ok_or_else(|| ReadErr::Damaged(format!("page {n}: length overflow")))?;
+        let slice = data
+            .get(off..end)
+            .ok_or_else(|| ReadErr::Damaged(format!("page {n}: unexpected EOF")))?;
+        Ok(slice.to_vec())
+    };
+    check_trees(&read_page, psize, len)
+}
+
+/// Validate page size from the first meta page header bytes.
+///
+/// For a file shorter than two pages, if meta page 0 is recognizable as a
+/// supported LMDB meta page, return `Damaged` (truncated); otherwise return
+/// `Unrecognized`.
+fn determine_page_size(head: &[u8], len: u64) -> Result<usize, CheckOutcome> {
+    if head.len() < PAGE_HEADER + 160 {
+        return Err(CheckOutcome::Unrecognized(
+            "file is too short to contain an LMDB meta page".into(),
+        ));
+    }
+    // Check meta page 0 directly first.
+    if let Some(psize) = meta_page_size(head) {
+        if len < 2 * psize as u64 {
+            return Err(CheckOutcome::Damaged(format!(
+                "truncated: {len} bytes, LMDB needs at least {} bytes for two meta pages",
+                2 * psize as u64
+            )));
+        }
+        return Ok(psize);
+    }
+    // If page 0 is invalid/zeroed, we might still have a valid page 1 if the
+    // file is large enough to hold two pages (for example, 4096-byte default).
+    // Check whether the raw `md_pad` field looks like a valid page size so
+    // `check_trees` can inspect page 1 and distinguish single-meta damage from
+    // an unrecognizable file.
+    let candidate = u32_at(head, PAGE_HEADER + 24) as usize;
+    if (512..=65536).contains(&candidate)
+        && candidate.is_power_of_two()
+        && len >= 2 * candidate as u64
+    {
+        return Ok(candidate);
+    }
+    Err(CheckOutcome::Unrecognized(
+        "not a supported LMDB store".into(),
+    ))
+}
+
+fn meta_page_size(page: &[u8]) -> Option<usize> {
+    if page.len() < PAGE_HEADER + 160
+        || u32_at(page, PAGE_HEADER) != META_MAGIC
+        || u32_at(page, PAGE_HEADER + 4) != DATA_VERSION
+    {
+        return None;
+    }
+    let psize = u32_at(page, PAGE_HEADER + 24) as usize;
+    if (512..=65536).contains(&psize) && psize.is_power_of_two() {
+        Some(psize)
+    } else {
+        None
+    }
 }
 
 fn check_trees(
-    read_page: &dyn Fn(u64) -> Result<Vec<u8>, String>,
+    read_page: &dyn Fn(u64) -> Result<Vec<u8>, ReadErr>,
     psize: usize,
     len: u64,
-) -> Result<(), String> {
-    let mut best: Option<Meta> = None;
-    for n in 0..2 {
-        if let Some(m) = parse_meta(&read_page(n)?)
-            && best.as_ref().is_none_or(|b| m.txnid > b.txnid)
-        {
-            best = Some(m);
+) -> CheckOutcome {
+    let p0 = match read_page(0) {
+        Ok(b) => b,
+        Err(e) => return e.into_outcome(),
+    };
+    let p1 = match read_page(1) {
+        Ok(b) => b,
+        Err(e) => return e.into_outcome(),
+    };
+    let m0 = parse_meta(&p0);
+    let m1 = parse_meta(&p1);
+    let meta = match (m0, m1) {
+        (None, None) => {
+            return CheckOutcome::Unrecognized(
+                "neither meta page is a supported LMDB meta page".into(),
+            );
         }
-    }
-    let Some(meta) = best else {
-        return Ok(());
+        (None, Some(_)) => {
+            return CheckOutcome::Damaged("meta page 0 is invalid or damaged".into());
+        }
+        (Some(_), None) => {
+            return CheckOutcome::Damaged("meta page 1 is invalid or damaged".into());
+        }
+        (Some(a), Some(b)) => {
+            if b.txnid > a.txnid {
+                b
+            } else {
+                a
+            }
+        }
     };
     // Before the trees: a file cut short is reported as that, not as the
     // first page found missing.
     if let Some(why) = emfor_format::truncated_store(len, meta.last_page, psize as u64) {
-        return Err(why);
+        return CheckOutcome::Damaged(why);
     }
     let pages = len / psize as u64;
     let mut seen: HashSet<u64> = HashSet::new();
@@ -141,9 +292,11 @@ fn check_trees(
         if root == P_INVALID {
             continue;
         }
-        walk(root, name, psize, pages, read_page, &mut seen)?;
+        if let Err(e) = walk(root, name, psize, pages, read_page, &mut seen) {
+            return e.into_outcome();
+        }
     }
-    Ok(())
+    CheckOutcome::Valid
 }
 
 fn walk(
@@ -151,12 +304,12 @@ fn walk(
     tree: &str,
     psize: usize,
     pages: u64,
-    read_page: &dyn Fn(u64) -> Result<Vec<u8>, String>,
+    read_page: &dyn Fn(u64) -> Result<Vec<u8>, ReadErr>,
     seen: &mut HashSet<u64>,
-) -> Result<(), String> {
+) -> Result<(), ReadErr> {
     let mut todo = vec![root];
     while let Some(n) = todo.pop() {
-        let bad = |why: &str| Err(format!("{tree} tree, page {n}: {why}"));
+        let bad = |why: &str| Err(ReadErr::Damaged(format!("{tree} tree, page {n}: {why}")));
         if n < 2 || n >= pages {
             return bad("outside the file");
         }
@@ -383,5 +536,97 @@ mod tests {
             }
         }
         assert!(failed > 2, "{failed} changed headers were found");
+    }
+
+    #[test]
+    fn single_damaged_meta_page_is_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = filled(dir.path(), false);
+        let ps = page_size(&path);
+        let orig = std::fs::read(&path).unwrap();
+        // Damage only meta page 0.
+        let mut p0_bad = orig.clone();
+        p0_bad[PAGE_HEADER..PAGE_HEADER + 4].fill(0);
+        // Keep `md_pad` (psize) readable so page 1 is checked.
+        assert!(matches!(
+            check_bytes(&p0_bad),
+            CheckOutcome::Damaged(why) if why.contains("meta page 0")
+        ));
+        // Damage only meta page 1.
+        let mut p1_bad = orig;
+        p1_bad[ps..2 * ps].fill(0);
+        assert!(matches!(
+            check_bytes(&p1_bad),
+            CheckOutcome::Damaged(why) if why.contains("meta page 1")
+        ));
+    }
+
+    #[test]
+    fn short_empty_and_unrecognized_outcomes() {
+        assert!(matches!(check_bytes(&[]), CheckOutcome::Unrecognized(_)));
+        assert!(matches!(
+            check_bytes(b"not an lmdb store at all"),
+            CheckOutcome::Unrecognized(_)
+        ));
+        assert!(matches!(
+            check_bytes(&vec![0u8; 4 * 4096]),
+            CheckOutcome::Unrecognized(_)
+        ));
+        // Short file with recognizable meta page 0 -> Damaged (truncated).
+        let dir = tempfile::tempdir().unwrap();
+        let path = filled(dir.path(), false);
+        let ps = page_size(&path);
+        let orig = std::fs::read(&path).unwrap();
+        assert!(matches!(
+            check_bytes(&orig[..ps]),
+            CheckOutcome::Damaged(why) if why.contains("truncated")
+        ));
+        // Short file with unrecognizable meta page 0 -> Unrecognized.
+        let mut bad_short = vec![0x5a_u8; ps];
+        bad_short[PAGE_HEADER + 24..PAGE_HEADER + 28].copy_from_slice(&(ps as u32).to_le_bytes());
+        assert!(matches!(
+            check_bytes(&bad_short),
+            CheckOutcome::Unrecognized(_)
+        ));
+    }
+
+    #[test]
+    fn cyclic_and_out_of_bounds_pointers_fail_without_looping() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = filled(dir.path(), false);
+        let ps = page_size(&path);
+        let mut b = std::fs::read(&path).unwrap();
+        let pages = (b.len() / ps) as u64;
+        // Overwrite main_root on both meta pages to point past the end of file.
+        let main_root_off = PAGE_HEADER + 24 + 48 + 40;
+        for m in [0, 1] {
+            let at = m * ps + main_root_off;
+            b[at..at + 8].copy_from_slice(&(pages + 10).to_le_bytes());
+        }
+        assert!(matches!(
+            check_bytes(&b),
+            CheckOutcome::Damaged(why) if why.contains("outside the file")
+        ));
+        // Point free_root and main_root to the same page -> reached twice.
+        let free_root_off = PAGE_HEADER + 24 + 40;
+        let orig = std::fs::read(&path).unwrap();
+        let main_root = u64_at(&orig, main_root_off);
+        let mut cyclic = orig;
+        for m in [0, 1] {
+            let at = m * ps + free_root_off;
+            cyclic[at..at + 8].copy_from_slice(&main_root.to_le_bytes());
+        }
+        assert!(matches!(
+            check_bytes(&cyclic),
+            CheckOutcome::Damaged(why) if why.contains("reached twice")
+        ));
+    }
+
+    #[test]
+    fn fuzz_seed_passes_check_bytes() {
+        let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fuzz/seeds/store_pages/branch-and-overflow.mdb");
+        let bytes = std::fs::read(&seed).expect("read store_pages fuzz seed");
+        assert_eq!(check_bytes(&bytes), CheckOutcome::Valid);
     }
 }

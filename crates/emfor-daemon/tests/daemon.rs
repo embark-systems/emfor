@@ -2351,3 +2351,150 @@ fn sighups_during_a_reload_cause_one_more_reload() {
     assert_eq!(d.log().matches("config reloaded").count(), 2, "{}", d.log());
     assert!(d.running());
 }
+
+// spectra-scenario: service-config / No subcommand
+// spectra-scenario: state-store / Intact store passes offline check
+// spectra-scenario: state-store / Damaged or truncated store fails offline check
+// spectra-scenario: state-store / Single damaged meta page fails offline check
+// spectra-scenario: state-store / Empty, non-LMDB, or zeroed-meta store is not reported valid
+// spectra-scenario: state-store / Symlink to valid store follows symlink
+// spectra-scenario: state-store / Missing, directory, FIFO, or unreadable target exits 2
+// spectra-scenario: state-store / Explicit path ignores invalid config
+#[test]
+fn store_check_subcommand_outcomes() {
+    let services = tcp_service("api.svc.emfor", "127.0.0.1:1");
+    let (dir, path, page) = stopped_store(&services);
+    let orig = std::fs::read(&path).unwrap();
+
+    // No subcommand usage lists store-check and exits 2.
+    let (code, _, err) = emfor(&[]);
+    assert_eq!(code, 2);
+    assert!(err.contains("store-check"), "{err}");
+
+    // Intact store passes with explicit --path and ignores missing/bad --config.
+    let bad_cfg = dir.path().join("bad.toml");
+    std::fs::write(&bad_cfg, "not valid toml = [[[").unwrap();
+    let (code, out, err) = emfor(&[
+        "store-check",
+        "--config",
+        bad_cfg.to_str().unwrap(),
+        "--path",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("page check passed"), "{out}");
+    assert_eq!(std::fs::read(&path).unwrap(), orig);
+
+    // Symlink to intact store follows symlink and exits 0.
+    let link = dir.path().join("link.mdb");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let (code, out, err) = emfor(&["store-check", "--path", link.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("page check passed"), "{out}");
+
+    // Truncated store (short by 1 page) exits 1 and leaves the file intact.
+    let trunc = dir.path().join("trunc.mdb");
+    let tlen = orig.len() - page as usize;
+    std::fs::write(&trunc, &orig[..tlen]).unwrap();
+    let (code, _, err) = emfor(&["store-check", "--path", trunc.to_str().unwrap()]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("truncated"), "{err}");
+    assert!(trunc.exists());
+
+    // Short file (< 2 pages) with recognizable meta page 0 exits 1.
+    let short_ok_m0 = dir.path().join("short-m0.mdb");
+    std::fs::write(&short_ok_m0, &orig[..page as usize]).unwrap();
+    let (code, _, err) = emfor(&["store-check", "--path", short_ok_m0.to_str().unwrap()]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("truncated"), "{err}");
+
+    // Single damaged meta page 0 -> exit 1.
+    let bad_m0 = dir.path().join("bad-m0.mdb");
+    let mut b = orig.clone();
+    b[16..20].fill(0);
+    std::fs::write(&bad_m0, &b).unwrap();
+    let (code, _, err) = emfor(&["store-check", "--path", bad_m0.to_str().unwrap()]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("meta page 0"), "{err}");
+
+    // Single damaged meta page 1 -> exit 1.
+    let bad_m1 = dir.path().join("bad-m1.mdb");
+    let mut b = orig.clone();
+    b[page as usize..2 * page as usize].fill(0);
+    std::fs::write(&bad_m1, &b).unwrap();
+    let (code, _, err) = emfor(&["store-check", "--path", bad_m1.to_str().unwrap()]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("meta page 1"), "{err}");
+
+    // Empty, non-LMDB, zeroed meta pages, short unrecognizable -> exit 2.
+    let empty = dir.path().join("empty.mdb");
+    std::fs::write(&empty, b"").unwrap();
+    assert_eq!(
+        emfor(&["store-check", "--path", empty.to_str().unwrap()]).0,
+        2
+    );
+
+    let garbage = dir.path().join("garbage.mdb");
+    std::fs::write(&garbage, vec![0x5a_u8; 4 * page as usize]).unwrap();
+    assert_eq!(
+        emfor(&["store-check", "--path", garbage.to_str().unwrap()]).0,
+        2
+    );
+
+    let zeroed = dir.path().join("zeroed.mdb");
+    std::fs::write(&zeroed, vec![0u8; 4 * page as usize]).unwrap();
+    assert_eq!(
+        emfor(&["store-check", "--path", zeroed.to_str().unwrap()]).0,
+        2
+    );
+
+    // Missing, directory, FIFO -> exit 2 without blocking or creating files.
+    let missing = dir.path().join("missing.mdb");
+    assert_eq!(
+        emfor(&["store-check", "--path", missing.to_str().unwrap()]).0,
+        2
+    );
+    assert!(!missing.exists());
+
+    assert_eq!(
+        emfor(&["store-check", "--path", dir.path().to_str().unwrap()]).0,
+        2
+    );
+
+    let fifo = dir.path().join("pipe.mdb");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+    assert_eq!(
+        emfor(&["store-check", "--path", fifo.to_str().unwrap()]).0,
+        2
+    );
+
+    // Unreadable file -> exit 2 (skipped when running as root, e.g. in Docker).
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        use std::os::unix::fs::PermissionsExt;
+        let unreadable = dir.path().join("unreadable.mdb");
+        std::fs::write(&unreadable, &orig).unwrap();
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            emfor(&["store-check", "--path", unreadable.to_str().unwrap()]).0,
+            2
+        );
+    }
+}
+
+// spectra-scenario: state-store / Concurrent daemon writes retry and reconfirm damage
+#[test]
+fn store_check_runs_beside_active_daemon() {
+    let services = tcp_service("api.svc.emfor", "127.0.0.1:1");
+    let mut d = Daemon::start(&services);
+    let r = Reader::open(&d.store());
+    wait_for(|| r.get("meta/heartbeat").is_some_and(|h| h != "0"));
+    drop(r);
+
+    let (code, out, err) = emfor(&["store-check", "--config", d.config().to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("page check passed"), "{out}");
+    assert!(d.running());
+    let (stop_code, stop_err) = d.stop();
+    assert_eq!(stop_code, 0, "{stop_err}");
+}

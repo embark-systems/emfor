@@ -19,6 +19,7 @@ pub mod select;
 pub mod state;
 pub mod status;
 pub mod store;
-mod store_pages;
+pub mod store_check;
+pub mod store_pages;
 pub mod supervisor;
 pub mod writer;

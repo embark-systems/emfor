@@ -82,6 +82,12 @@ pub enum Command {
     /// service does not exist or the command line is invalid, 3 when the
     /// store cannot be used.
     Lookup(crate::lookup::LookupArgs),
+    /// Check a state store file's page structure offline without modifying it.
+    ///
+    /// Exits 0 when the page check passes, 1 when structural damage or
+    /// truncation is confirmed, 2 on errors, unrecognized formats, or an
+    /// unstable file.
+    StoreCheck(crate::store_check::StoreCheckArgs),
 }
 
 pub fn main() -> ExitCode {
@@ -99,6 +105,7 @@ pub fn main() -> ExitCode {
         }
         Some(Command::Status(args)) => return crate::status::main(&cli.config, args),
         Some(Command::Lookup(args)) => return crate::lookup::main(&cli.config, args),
+        Some(Command::StoreCheck(args)) => return crate::store_check::main(&cli.config, args),
         Some(Command::CheckConfig { show }) => (true, *show),
         Some(Command::Server) => (false, false),
     };

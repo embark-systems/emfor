@@ -13,7 +13,7 @@
 | client 函式庫 | `libemfor`（C，從 Rust crate `emfor-client` 建出來），以及 Go、Python、Perl 與 PHP 的包裝。一次查詢會讀 store，挑出一個 backend。 |
 | DNS server | 選用。替各個服務回答 A、AAAA 與 SRV 查詢，資料直接來自 daemon 的記憶體。 |
 | `emfor-check` | 一個 plugin 程式，內含資料庫與各種網路協定的檢查。 |
-| `emfor status`、`emfor lookup`、`emfor check-config` | 用來看 daemon 發布了什麼、一次查詢會回傳什麼，以及設定有沒有效的指令。 |
+| `emfor status`、`emfor lookup`、`emfor check-config`、`emfor store-check` | 用來看 daemon 發布了什麼、一次查詢會回傳什麼、設定有沒有效，以及離線檢查 store 頁面結構是否正確的指令。 |
 | `/metrics` | 選用的 Prometheus endpoint。 |
 
 沒有中央伺服器。每台主機有自己的 daemon、自己的設定，看到的 backend 狀況也是自己的。同一個資料中心的主機可以選擇加入[聯防群組](#聯防群組)，互相分享檢查結果。

@@ -77,3 +77,10 @@ path = "fuzz_targets/dns.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "store_pages"
+path = "fuzz_targets/store_pages.rs"
+test = false
+doc = false
+bench = false

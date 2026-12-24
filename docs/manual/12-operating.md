@@ -373,6 +373,14 @@ on every exit after 2 seconds.
 - A damaged store found at start is moved to `state.mdb.corrupt`, the lock
   file is deleted, and the daemon starts with a new store. Running
   applications switch to the new file by themselves.
+- `emfor store-check [--path <path>] [--config <path>]` runs the same
+  read-only page-structure check offline without taking the writer lock or
+  moving any file. Exit `0` means both meta pages and all reachable pages
+  passed structural validation (it does not guarantee the daemon will accept
+  the file's schema version or values), `1` means truncation or structural
+  damage was confirmed after a re-check, and `2` means an unrecognized file
+  (empty, non-LMDB, zeroed meta pages), missing/non-regular/unreadable file,
+  mid-read I/O error, invalid config/arguments, or a file that kept changing.
 - The quick-start store, with one service, reported
   `emfor_store_used_bytes 32768`. Watch that metric against
   `emfor_store_map_size_bytes` (64 MiB by default): when the store fills up,

@@ -11,6 +11,7 @@ cd fuzz
 cargo +nightly fuzz run -O plugins corpus/plugins seeds/plugins -- -len_control=0 -max_total_time=600
 cargo +nightly fuzz run -O peers corpus/peers seeds/peers -- -max_total_time=600
 cargo +nightly fuzz run -O dns corpus/dns seeds/dns -- -max_total_time=600
+cargo +nightly fuzz run -O store_pages corpus/store_pages seeds/store_pages -- -len_control=0 -max_total_time=600
 ```
 
 `-O` builds with the release profile, which `Cargo.toml` here sets to keep
@@ -58,6 +59,7 @@ seeds/plugins/*`.
 | `metrics` | A request to the metrics listener |
 | `plugin_line` | A line a plugin writes to stdout |
 | `config` | An `emfor.toml` |
+| `store_pages` | Raw bytes of an LMDB state store file (`seeds/store_pages/` holds a 4096-byte-page store covering branch and overflow pages, written by `seeds/store_pages.py`) |
 
 `cargo fuzz` builds with `--cfg fuzzing`. In such a build `emfor-check`
 connects to no backend: `net::connect` and `net::open` return a connection

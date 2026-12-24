@@ -1,6 +1,6 @@
 name: Fuzz
 
-# The six fuzz targets of fuzz/ (fuzz/README.md), each for a few minutes every
+# The seven fuzz targets of fuzz/ (fuzz/README.md), each for a few minutes every
 # night, and by hand from the Actions tab. The release procedure still runs
 # every target for 10 minutes (RELEASING.md, step 5); this finds a crash
 # earlier. A crash fails the job and uploads the input that caused it.
@@ -42,6 +42,8 @@ jobs:
             args: "corpus/peers seeds/peers --"
           - target: dns
             args: "corpus/dns seeds/dns --"
+          - target: store_pages
+            args: "corpus/store_pages seeds/store_pages -- -len_control=0"
           - target: metrics
             args: "--"
           - target: plugin_line
