@@ -3658,6 +3658,9 @@ slow_start = "0s"
             ("::1/128", "::2", false),
             ("::ffff:0:0/96", "::ffff:10.1.2.3", true),
             ("::ffff:0:0/96", "10.1.2.3", false),
+            ("::/0", "::ffff:10.1.2.3", true),
+            ("::/0", "10.1.2.3", false),
+            ("fd00::/8", "::ffff:10.1.2.3", false),
             // host bits after the prefix are ignored
             ("10.0.0.5/8", "10.9.9.9", true),
         ];

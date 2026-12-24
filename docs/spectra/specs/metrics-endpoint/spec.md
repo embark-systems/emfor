@@ -234,7 +234,7 @@ The metrics endpoint SHALL expose `emfor_backend_drain{service,backend}`, a gaug
 ---
 ### Requirement: Metrics source allow-list
 
-When `[metrics] allow` is set, the metrics server SHALL compare the address of the peer of every connection with the CIDR entries of `allow` (an IPv4-mapped IPv6 peer address SHALL be compared as the IPv4 address it maps), and SHALL answer a connection whose address is in no entry with status 403 `Forbidden`, an empty body, `Content-Length: 0` and `Connection: close`, without reading the request and without logging. A connection from an address in an entry SHALL be served as without `allow`. Loopback addresses SHALL get no exception: they are served only when an entry contains them. Without `allow` every source SHALL be served. When `[metrics] listen` has an address that is not a loopback address and `allow` is not set, the daemon SHALL log one warning per such address at startup and again after each accepted reload, saying that every host that can reach it can read every service name, backend address and check failure reason, and that `allow` or a firewall limits who can; it SHALL log no such warning when `allow` is set. A reload that changes `[metrics] allow` SHALL be rejected with the error `metrics allow settings require restart` on `metrics.allow`.
+When `[metrics] allow` is set, the metrics server SHALL compare the address of the peer of every connection with the CIDR entries of `allow` (an IPv4-mapped IPv6 peer address, as an IPv4 client has on a dual-stack `[::]` listener, SHALL be compared both as the IPv4 address it maps and as the IPv6 address it is, and SHALL be in an entry when either is), and SHALL answer a connection whose address is in no entry with status 403 `Forbidden`, an empty body, `Content-Length: 0` and `Connection: close`, without reading the request and without logging. A connection from an address in an entry SHALL be served as without `allow`. Loopback addresses SHALL get no exception: they are served only when an entry contains them. Without `allow` every source SHALL be served. When `[metrics] listen` has an address that is not a loopback address and `allow` is not set, the daemon SHALL log one warning per such address at startup and again after each accepted reload, saying that every host that can reach it can read every service name, backend address and check failure reason, and that `allow` or a firewall limits who can; it SHALL log no such warning when `allow` is set. A reload that changes `[metrics] allow` SHALL be rejected with the error `metrics allow settings require restart` on `metrics.allow`.
 
 #### Scenario: Source inside an allowed network
 
@@ -261,6 +261,10 @@ When `[metrics] allow` is set, the metrics server SHALL compare the address of t
 | `["10.0.0.5/32"]` | `10.0.0.6` | 403 |
 | `["fd00::/8"]` | `fd12::1` | served |
 | `["10.0.0.0/8"]` | `::ffff:10.1.2.3` | served |
+| `["::/0"]` | `::ffff:10.1.2.3` | served |
+| `["::ffff:0:0/96"]` | `::ffff:10.1.2.3` | served |
+| `["::/0"]` | `10.1.2.3` | 403 |
+| `["fd00::/8"]` | `::ffff:10.1.2.3` | 403 |
 | `["0.0.0.0/0"]` | `192.0.2.1` | served |
 | `["0.0.0.0/0"]` | `2001:db8::1` | 403 |
 
