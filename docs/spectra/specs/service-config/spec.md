@@ -465,19 +465,19 @@ tests:
 ---
 ### Requirement: Command line subcommands
 
-The `emfor` executable SHALL take one of the subcommands `server`, `check-config` and `status`. `emfor server` SHALL run the daemon. `emfor check-config` SHALL check the config file (see "Check-config command"). `emfor status` SHALL show the published state (see the status-command capability). `--config <path>` SHALL be a global option accepted before or after any of the three subcommands with the same meaning. Without a subcommand, `emfor` SHALL print its usage, listing the three subcommands, to standard error and exit with status 2 without reading the config file, opening or creating the state store, or starting plugins; this SHALL hold also when `--config` is given. `emfor --help` SHALL print the usage to standard output and exit 0. The option `--check-config` SHALL NOT check anything: wherever it appears, `emfor` SHALL print `--check-config was replaced by "emfor check-config"` to standard error and exit with status 2, and `--help` SHALL NOT list it.
+The `emfor` executable SHALL take one of the subcommands `server`, `check-config`, `status`, `lookup` and `store-check`. `emfor server` SHALL run the daemon. `emfor check-config` SHALL check the config file (see "Check-config command"). `emfor status` SHALL show the published state (see the status-command capability). `emfor lookup` SHALL resolve a backend as an application would (see the lookup-command capability). `emfor store-check` SHALL inspect a state store file offline without modifying it (see the state-store capability). `--config <path>` SHALL be a global option accepted before or after any of the subcommands with the same meaning. Without a subcommand, `emfor` SHALL print its usage, listing the subcommands, to standard error and exit with status 2 without reading the config file, opening or creating the state store, or starting plugins; this SHALL hold also when `--config` is given. `emfor --help` SHALL print the usage to standard output and exit 0. The option `--check-config` SHALL NOT check anything: wherever it appears, `emfor` SHALL print `--check-config was replaced by "emfor check-config"` to standard error and exit with status 2, and `--help` SHALL NOT list it.
 
 #### Scenario: No subcommand
 
 - **WHEN** an operator runs `emfor` on a host where an emfor daemon is already running
-- **THEN** it prints a usage listing `server`, `check-config` and `status` to standard error, exits 2, and the running daemon is not affected
+- **THEN** it prints a usage listing `server`, `check-config`, `status`, `lookup` and `store-check` to standard error, exits 2, and the running daemon is not affected
 
 ##### Example: invocations without a usable subcommand
 
 | Command | Standard error contains | Exit status |
 | --- | --- | --- |
-| `emfor` | `server`, `check-config`, `status` | 2 |
-| `emfor --config /tmp/t/emfor.toml` | `server`, `check-config`, `status` | 2 |
+| `emfor` | `server`, `check-config`, `status`, `lookup`, `store-check` | 2 |
+| `emfor --config /tmp/t/emfor.toml` | `server`, `check-config`, `status`, `lookup`, `store-check` | 2 |
 | `emfor --check-config` | `--check-config was replaced by "emfor check-config"` | 2 |
 | `emfor --check-config --config /tmp/t/emfor.toml` | `--check-config was replaced by "emfor check-config"` | 2 |
 | `emfor server --check-config` | `--check-config was replaced by "emfor check-config"` | 2 |
@@ -496,33 +496,6 @@ The `emfor` executable SHALL take one of the subcommands `server`, `check-config
 
 - **WHEN** an operator runs `emfor --config examples/emfor.toml check-config` and, separately, `emfor check-config --config examples/emfor.toml`
 - **THEN** both print the same `config ok: ...` line and exit 0
-
-<!-- @trace
-source: emfor-server-subcommand
-updated: 2026-11-13
-code:
-  - README.md
-  - docs/deploy/plugins.md
-  - examples/systemd/emfor.service
-  - tests/spike/run.sh
-  - docs/plugins/protocol-v1.md
-  - examples/freebsd/Makefile
-  - examples/freebsd/README.md
-  - examples/freebsd/files/emfor.in
-  - CHANGELOG.md
-  - tests/plugins/inside.sh
-  - README.zh-TW.md
-  - docs/deploy/daemon.md
-  - tests/resolver/resolved.sh
-  - examples/emfor.toml
-  - tests/resolver/inside.sh
-  - crates/emfor-daemon/src/cli.rs
-tests:
-  - crates/emfor-daemon/tests/dns.rs
-  - crates/emfor-daemon/tests/metrics.rs
-  - crates/emfor-daemon/tests/daemon.rs
-  - crates/emfor-daemon/tests/plugins.rs
--->
 
 ---
 ### Requirement: Slow start setting
