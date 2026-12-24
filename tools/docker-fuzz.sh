@@ -5,7 +5,8 @@
 # version of .github/workflows/fuzz.yml). Named volumes keep the toolchain,
 # cargo-fuzz and the build between runs; fuzz/corpus is on the host and is
 # not committed. Ends 0 only when every target ended with "Done N runs" and
-# fuzz/artifacts/ is empty.
+# fuzz/artifacts/ has no files (empty directories created by cargo-fuzz are not
+# crashes).
 set -eu
 secs="${1:-600}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,10 +21,31 @@ exec docker run --rm -v "$root":/src -w /src/fuzz \
     rustup toolchain install nightly --profile minimal >/dev/null
     command -v cargo-fuzz >/dev/null || cargo install cargo-fuzz --locked --version 0.13.2
     mkdir -p corpus/plugins corpus/peers corpus/dns corpus/store_pages
-    run() { t=$1; shift; cargo +nightly fuzz run -O "$t" "$@" -- -max_total_time=$SECS 2>&1 | tail -3; }
-    cargo +nightly fuzz run -O plugins corpus/plugins seeds/plugins -- -len_control=0 -max_total_time=$SECS 2>&1 | tail -3
-    cargo +nightly fuzz run -O peers corpus/peers seeds/peers -- -max_total_time=$SECS 2>&1 | tail -3
-    cargo +nightly fuzz run -O dns corpus/dns seeds/dns -- -max_total_time=$SECS 2>&1 | tail -3
-    cargo +nightly fuzz run -O store_pages corpus/store_pages seeds/store_pages -- -len_control=0 -max_total_time=$SECS 2>&1 | tail -3
-    for t in metrics plugin_line config; do run "$t"; done
-    test -z "$(ls artifacts 2>/dev/null)" && echo "no artifacts"'
+    failed=0
+    run() {
+      t=$1; shift
+      log=$(mktemp)
+      if cargo +nightly fuzz run -O "$t" "$@" -max_total_time="$SECS" >"$log" 2>&1; then
+        tail -3 "$log"
+        if ! grep -q "Done [0-9][0-9]* runs" "$log"; then
+          echo "ERROR: $t did not finish with Done N runs" >&2
+          failed=1
+        fi
+      else
+        tail -20 "$log" >&2
+        echo "ERROR: $t failed" >&2
+        failed=1
+      fi
+      rm -f "$log"
+    }
+    run plugins corpus/plugins seeds/plugins -- -len_control=0
+    run peers corpus/peers seeds/peers --
+    run dns corpus/dns seeds/dns --
+    run store_pages corpus/store_pages seeds/store_pages -- -len_control=0
+    for t in metrics plugin_line config; do run "$t" --; done
+    if [ -d artifacts ] && [ -n "$(find artifacts -type f 2>/dev/null)" ]; then
+      echo "ERROR: crash artifacts found:" >&2
+      find artifacts -type f >&2
+      failed=1
+    fi
+    test "$failed" -eq 0 && echo "all targets passed with no artifacts"'

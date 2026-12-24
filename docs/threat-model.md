@@ -179,7 +179,7 @@ refused. See the manual, chapter 13.
 | Hostile plugin lines | plugin host line limit | unit tests; fuzz target `plugin_line` |
 | DNS floods | `dns.rs` rate limit, TCP cap | unit tests; fuzz target `dns` |
 | Peer forgery and replay | `peers/crypto.rs`, `peers/group.rs` | unit tests; fuzz target `peers` |
-| Hostile store content | `libemfor` client | client tests (truncated, garbage and LMDB-reported damage); there is no fuzz target for the store, and damaged data pages under valid meta pages are a known gap |
+| Hostile store content | `libemfor` client | client tests (truncated, garbage and LMDB-reported damage); there is no fuzz target for the client's read path, and damaged data pages under valid meta pages are a known gap |
 | Damaged store at daemon start | `emfor-daemon` `store_pages` and verification child | unit and integration tests (both meta pages, truncation, damaged pages); fuzz target `store_pages` |
 | Writable config or fragments | `config.rs` `read_trusted` | unit tests |
 | Credential files | `emfor-tls` bounded reader, `credential_warnings` | unit tests |

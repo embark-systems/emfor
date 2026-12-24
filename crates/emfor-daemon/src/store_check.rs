@@ -1,11 +1,12 @@
 //! Offline, read-only structural page check for an LMDB state store file:
 //! `emfor store-check [--path <PATH>] [--config <PATH>]`.
 //!
-//! Uses `emfor_tls::open_regular` to open the target once (following symlinks,
-//! refusing directories and FIFOs without blocking) and checks that already
-//! opened handle with [`crate::store_pages::inspect_open_file`].
+//! Each attempt opens the path once with `emfor_tls::open_regular` (following
+//! symlinks, refusing directories and FIFOs without blocking), checks only
+//! that opened file handle with [`crate::store_pages::inspect_open_file`], and
+//! then compares the file's identity against the file currently at the path.
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,8 +28,8 @@ pub const EXIT_FAILURE: u8 = 2;
 const MAX_RETRIES: u32 = 3;
 /// Pause between retries after a concurrent modification.
 const RETRY_PAUSE: Duration = Duration::from_millis(20);
-/// Pause before re-reading after a `Damaged` outcome, to guard against the
-/// window in which a running daemon commits before padding the data file.
+/// Pause before the second check after a `Damaged` outcome, to guard against
+/// the window in which a running daemon commits before padding the data file.
 const RECONFIRM_PAUSE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, clap::Args)]
@@ -38,8 +39,8 @@ pub struct StoreCheckArgs {
     pub path: Option<PathBuf>,
 }
 
-/// File identity compared before and after a read to detect concurrent writes
-/// or replacement.
+/// File identity compared before reading (from the opened handle) and after
+/// reading (from the path, following symlinks).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FileStamp {
     dev: u64,
@@ -49,15 +50,27 @@ struct FileStamp {
 }
 
 impl FileStamp {
-    fn of_file(file: &File) -> Option<FileStamp> {
-        let m = file.metadata().ok()?;
-        Some(FileStamp {
+    fn of_metadata(m: &Metadata) -> FileStamp {
+        FileStamp {
             dev: m.dev(),
             ino: m.ino(),
             len: m.len(),
             mtime: (m.mtime(), m.mtime_nsec()),
-        })
+        }
     }
+
+    fn of_path(path: &Path) -> Option<FileStamp> {
+        let m = std::fs::metadata(path).ok()?;
+        Some(FileStamp::of_metadata(&m))
+    }
+}
+
+/// Result of a single attempt against `path`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Attempt {
+    OpenFailed(String),
+    Changed,
+    Checked(CheckOutcome),
 }
 
 /// Read the target path: `--path` wins and skips reading `--config`.
@@ -74,38 +87,55 @@ fn target_path(config_path: &Path, args: &StoreCheckArgs) -> Result<PathBuf, Str
     Ok(cfg.path)
 }
 
-/// Format the outcome of checking `file` at `path`, returning
-/// `(exit_code, line_with_newline, is_stdout)`.
-pub(crate) fn check_open_file(
-    file: &File,
+/// Run one attempt: open `path` with `open_regular`, check that handle with
+/// `check`, then compare the opened file's identity with what is currently at
+/// `path`.
+pub(crate) fn attempt(path: &Path, check: impl FnOnce(&File) -> CheckOutcome) -> Attempt {
+    let (file, meta) = match emfor_tls::open_regular(path) {
+        Ok(opened) => opened,
+        Err(e) => return Attempt::OpenFailed(e.to_string()),
+    };
+    let before = FileStamp::of_metadata(&meta);
+    let outcome = check(&file);
+    let after = FileStamp::of_path(path);
+    if after != Some(before) {
+        return Attempt::Changed;
+    }
+    Attempt::Checked(outcome)
+}
+
+/// Drive attempts according to the spec's retry and second-check rules,
+/// returning `(exit_code, line_with_newline, is_stdout)`.
+pub(crate) fn run_attempts(
     path: &Path,
-    retry_pause: Duration,
-    reconfirm_pause: Duration,
+    mut make_attempt: impl FnMut() -> Attempt,
+    mut sleep: impl FnMut(Duration),
 ) -> (u8, String, bool) {
     let display = path.display();
     let mut retries = 0;
+    let mut rechecking = false;
 
     loop {
-        let before = FileStamp::of_file(file);
-        let outcome = inspect_open_file(file);
-        let after = FileStamp::of_file(file);
-
-        // If the file changed while reading, retry before trusting any verdict.
-        if before.is_none() || before != after {
-            if retries >= MAX_RETRIES {
+        match make_attempt() {
+            Attempt::OpenFailed(msg) => {
                 return (
                     EXIT_FAILURE,
-                    format!("{display}: file changed during check; try again\n"),
+                    format!("cannot open store {display}: {msg}\n"),
                     false,
                 );
             }
-            retries += 1;
-            std::thread::sleep(retry_pause);
-            continue;
-        }
-
-        match outcome {
-            CheckOutcome::Valid => {
+            Attempt::Changed => {
+                if retries >= MAX_RETRIES {
+                    return (
+                        EXIT_FAILURE,
+                        format!("{display}: file changed during check; try again\n"),
+                        false,
+                    );
+                }
+                retries += 1;
+                sleep(RETRY_PAUSE);
+            }
+            Attempt::Checked(CheckOutcome::Valid) => {
                 return (
                     EXIT_OK,
                     format!(
@@ -114,43 +144,28 @@ pub(crate) fn check_open_file(
                     true,
                 );
             }
-            CheckOutcome::Damaged(_why) => {
-                std::thread::sleep(reconfirm_pause);
-                // Re-read once to guard against commit-before-pad window.
-                let confirm_before = FileStamp::of_file(file);
-                let confirm = inspect_open_file(file);
-                let confirm_after = FileStamp::of_file(file);
-                if confirm_before.is_some()
-                    && confirm_before == confirm_after
-                    && let CheckOutcome::Damaged(why2) = confirm
-                {
-                    return (EXIT_DAMAGED, format!("{display}: damaged: {why2}\n"), false);
-                }
-                if retries >= MAX_RETRIES {
-                    return (
-                        EXIT_FAILURE,
-                        format!(
-                            "{display}: check result did not stabilize while reading; try again\n"
-                        ),
-                        false,
-                    );
-                }
-                retries += 1;
-                std::thread::sleep(retry_pause);
-            }
-            CheckOutcome::Unrecognized(why) => {
+            Attempt::Checked(CheckOutcome::Unrecognized(why)) => {
                 return (
                     EXIT_FAILURE,
                     format!("{display}: unrecognized LMDB store: {why}\n"),
                     false,
                 );
             }
-            CheckOutcome::IoError(why) => {
+            Attempt::Checked(CheckOutcome::IoError(why)) => {
                 return (
                     EXIT_FAILURE,
                     format!("{display}: read error: {why}\n"),
                     false,
                 );
+            }
+            Attempt::Checked(CheckOutcome::Damaged(why)) => {
+                if rechecking {
+                    return (EXIT_DAMAGED, format!("{display}: damaged: {why}\n"), false);
+                }
+                // Wait ~200 ms and re-open; the second check does not count
+                // as a retry, and its result is final.
+                rechecking = true;
+                sleep(RECONFIRM_PAUSE);
             }
         }
     }
@@ -164,14 +179,11 @@ pub fn main(config_path: &Path, args: &StoreCheckArgs) -> ExitCode {
             return ExitCode::from(EXIT_FAILURE);
         }
     };
-    let (file, _) = match emfor_tls::open_regular(&path) {
-        Ok(opened) => opened,
-        Err(e) => {
-            eprintln!("cannot open store {}: {e}", path.display());
-            return ExitCode::from(EXIT_FAILURE);
-        }
-    };
-    let (code, line, to_stdout) = check_open_file(&file, &path, RETRY_PAUSE, RECONFIRM_PAUSE);
+    let (code, line, to_stdout) = run_attempts(
+        &path,
+        || attempt(&path, inspect_open_file),
+        std::thread::sleep,
+    );
     if to_stdout {
         if let Err(exit) = write_stdout(&line, EXIT_FAILURE) {
             return exit;
@@ -199,35 +211,129 @@ mod tests {
         assert_eq!(target_path(&bad_cfg, &args).unwrap(), explicit);
     }
 
+    // spectra-scenario: state-store / File replaced during the check
     #[test]
-    fn check_open_file_reports_valid_damaged_and_unrecognized() {
+    fn file_renamed_during_read_counts_as_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("state.mdb");
+        let replacement = dir.path().join("other.mdb");
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::write(&replacement, b"new").unwrap();
+
+        let got = attempt(&target, |_| {
+            std::fs::rename(&replacement, &target).unwrap();
+            CheckOutcome::Valid
+        });
+        assert_eq!(got, Attempt::Changed);
+
+        // Next attempt opens the replacement file now at the path.
+        let mut seen = Vec::new();
+        let _ = attempt(&target, |f| {
+            use std::io::Read;
+            let mut f = f;
+            f.read_to_end(&mut seen).unwrap();
+            CheckOutcome::Valid
+        });
+        assert_eq!(seen, b"new");
+    }
+
+    // spectra-scenario: state-store / Second check decides after damage
+    #[test]
+    fn sequence_of_attempts_table() {
+        let ok = || Attempt::Checked(CheckOutcome::Valid);
+        let bad = || Attempt::Checked(CheckOutcome::Damaged("bad".into()));
+        let unrec = || Attempt::Checked(CheckOutcome::Unrecognized("not lmdb".into()));
+        let io_err = || Attempt::Checked(CheckOutcome::IoError("EIO".into()));
+        let chg = || Attempt::Changed;
+        let open_fail = || Attempt::OpenFailed("no such file".into());
+
+        let cases: Vec<(&str, Vec<Attempt>, u8, bool)> = vec![
+            ("passed", vec![ok()], EXIT_OK, true),
+            ("changed, passed", vec![chg(), ok()], EXIT_OK, true),
+            (
+                "changed x3, passed",
+                vec![chg(), chg(), chg(), ok()],
+                EXIT_OK,
+                true,
+            ),
+            (
+                "changed x4",
+                vec![chg(), chg(), chg(), chg()],
+                EXIT_FAILURE,
+                false,
+            ),
+            ("not recognized", vec![unrec()], EXIT_FAILURE, false),
+            ("read error", vec![io_err()], EXIT_FAILURE, false),
+            ("damaged, damaged", vec![bad(), bad()], EXIT_DAMAGED, false),
+            ("damaged, passed", vec![bad(), ok()], EXIT_OK, true),
+            (
+                "damaged, not recognized",
+                vec![bad(), unrec()],
+                EXIT_FAILURE,
+                false,
+            ),
+            (
+                "damaged, read error",
+                vec![bad(), io_err()],
+                EXIT_FAILURE,
+                false,
+            ),
+            (
+                "damaged, changed, damaged",
+                vec![bad(), chg(), bad()],
+                EXIT_DAMAGED,
+                false,
+            ),
+            (
+                "changed x2, damaged, changed, passed",
+                vec![chg(), chg(), bad(), chg(), ok()],
+                EXIT_OK,
+                true,
+            ),
+            (
+                "changed x2, damaged, changed x2",
+                vec![chg(), chg(), bad(), chg(), chg()],
+                EXIT_FAILURE,
+                false,
+            ),
+            (
+                "damaged, path cannot be opened",
+                vec![bad(), open_fail()],
+                EXIT_FAILURE,
+                false,
+            ),
+        ];
+
+        let path = Path::new("/tmp/state.mdb");
+        for (label, seq, want_code, want_stdout) in cases {
+            let mut iter = seq.into_iter();
+            let mut sleeps = Vec::new();
+            let (code, line, to_stdout) = run_attempts(
+                path,
+                || iter.next().expect("unexpected extra attempt"),
+                |d| sleeps.push(d),
+            );
+            assert_eq!(code, want_code, "{label}: {line}");
+            assert_eq!(to_stdout, want_stdout, "{label}: {line}");
+            if label == "read error" {
+                assert!(line.contains("EIO"), "{label}: {line}");
+            }
+            assert!(
+                iter.next().is_none(),
+                "{label}: did not consume all attempts"
+            );
+        }
+    }
+
+    #[test]
+    fn check_open_file_smoke() {
         let dir = tempfile::tempdir().unwrap();
         let c = cfg(dir.path());
         drop(Store::open(&c).unwrap());
-
-        let (f, _) = emfor_tls::open_regular(&c.path).unwrap();
-        let (code, line, to_stdout) = check_open_file(&f, &c.path, Duration::ZERO, Duration::ZERO);
-        assert_eq!(code, EXIT_OK);
+        let (code, line, to_stdout) =
+            run_attempts(&c.path, || attempt(&c.path, inspect_open_file), |_| {});
+        assert_eq!(code, EXIT_OK, "{line}");
         assert!(to_stdout);
         assert!(line.contains("page check passed"), "{line}");
-
-        let empty = dir.path().join("empty.mdb");
-        std::fs::write(&empty, b"").unwrap();
-        let (f, _) = emfor_tls::open_regular(&empty).unwrap();
-        let (code, line, to_stdout) = check_open_file(&f, &empty, Duration::ZERO, Duration::ZERO);
-        assert_eq!(code, EXIT_FAILURE);
-        assert!(!to_stdout);
-        assert!(line.contains("unrecognized"), "{line}");
-
-        // Truncate valid store to 1 page -> page 0 recognizable -> Damaged (1).
-        let bytes = std::fs::read(&c.path).unwrap();
-        let psize = u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize;
-        let short = dir.path().join("short.mdb");
-        std::fs::write(&short, &bytes[..psize]).unwrap();
-        let (f, _) = emfor_tls::open_regular(&short).unwrap();
-        let (code, line, to_stdout) = check_open_file(&f, &short, Duration::ZERO, Duration::ZERO);
-        assert_eq!(code, EXIT_DAMAGED);
-        assert!(!to_stdout);
-        assert!(line.contains("damaged"), "{line}");
     }
 }

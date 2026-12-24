@@ -59,7 +59,7 @@ seeds/plugins/*`.
 | `metrics` | A request to the metrics listener |
 | `plugin_line` | A line a plugin writes to stdout |
 | `config` | An `emfor.toml` |
-| `store_pages` | Raw bytes of an LMDB state store file (`seeds/store_pages/` holds a 4096-byte-page store covering branch and overflow pages, written by `seeds/store_pages.py`) |
+| `store_pages` | Raw bytes of an LMDB state store file under both `store-check` and daemon start rules (`seeds/store_pages/` holds a 512-byte-page store >= 8192 bytes covering branch, overflow, and free list pages, written by `seeds/store_pages.py`) |
 
 `cargo fuzz` builds with `--cfg fuzzing`. In such a build `emfor-check`
 connects to no backend: `net::connect` and `net::open` return a connection

@@ -2408,7 +2408,16 @@ fn store_check_subcommand_outcomes() {
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("truncated"), "{err}");
 
-    // Single damaged meta page 0 -> exit 1.
+    // Single damaged meta page 0 (all zero) -> exit 1.
+    let zero_m0 = dir.path().join("zero-m0.mdb");
+    let mut b = orig.clone();
+    b[0..page as usize].fill(0);
+    std::fs::write(&zero_m0, &b).unwrap();
+    let (code, _, err) = emfor(&["store-check", "--path", zero_m0.to_str().unwrap()]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("meta page 0"), "{err}");
+
+    // Single damaged meta page 0 (magic cleared) -> exit 1.
     let bad_m0 = dir.path().join("bad-m0.mdb");
     let mut b = orig.clone();
     b[16..20].fill(0);
@@ -2417,7 +2426,7 @@ fn store_check_subcommand_outcomes() {
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("meta page 0"), "{err}");
 
-    // Single damaged meta page 1 -> exit 1.
+    // Single damaged meta page 1 (all zero) -> exit 1.
     let bad_m1 = dir.path().join("bad-m1.mdb");
     let mut b = orig.clone();
     b[page as usize..2 * page as usize].fill(0);
@@ -2425,6 +2434,40 @@ fn store_check_subcommand_outcomes() {
     let (code, _, err) = emfor(&["store-check", "--path", bad_m1.to_str().unwrap()]);
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("meta page 1"), "{err}");
+
+    // Reachable page damaged (zero the main tree root page) -> exit 1.
+    let p0_main_root = u64::from_le_bytes(
+        orig[16 + 24 + 48 + 40..16 + 24 + 48 + 48]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let p1_main_root = u64::from_le_bytes(
+        orig[page as usize + 16 + 24 + 48 + 40..page as usize + 16 + 24 + 48 + 48]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let p0_txnid = u64::from_le_bytes(
+        orig[16 + 24 + 48 + 56..16 + 24 + 48 + 64]
+            .try_into()
+            .unwrap(),
+    );
+    let p1_txnid = u64::from_le_bytes(
+        orig[page as usize + 16 + 24 + 48 + 56..page as usize + 16 + 24 + 48 + 64]
+            .try_into()
+            .unwrap(),
+    );
+    let main_root = if p1_txnid > p0_txnid {
+        p1_main_root
+    } else {
+        p0_main_root
+    };
+    let bad_tree = dir.path().join("bad-tree.mdb");
+    let mut b = orig.clone();
+    b[main_root * page as usize..(main_root + 1) * page as usize].fill(0);
+    std::fs::write(&bad_tree, &b).unwrap();
+    let (code, _, err) = emfor(&["store-check", "--path", bad_tree.to_str().unwrap()]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("data tree"), "{err}");
 
     // Empty, non-LMDB, zeroed meta pages, short unrecognizable -> exit 2.
     let empty = dir.path().join("empty.mdb");
@@ -2482,7 +2525,7 @@ fn store_check_subcommand_outcomes() {
     }
 }
 
-// spectra-scenario: state-store / Concurrent daemon writes retry and reconfirm damage
+// spectra-scenario: state-store / Check beside a running daemon
 #[test]
 fn store_check_runs_beside_active_daemon() {
     let services = tcp_service("api.svc.emfor", "127.0.0.1:1");
@@ -2497,4 +2540,73 @@ fn store_check_runs_beside_active_daemon() {
     assert!(d.running());
     let (stop_code, stop_err) = d.stop();
     assert_eq!(stop_code, 0, "{stop_err}");
+}
+
+// spectra-scenario: state-store / Start check keeps its own meta page rule
+#[test]
+fn daemon_keeps_store_with_single_meta_page_version_mismatch() {
+    let services = tcp_service("api.svc.emfor", "127.0.0.1:1");
+    let (dir, path, page) = stopped_store(&services);
+    let mut b = std::fs::read(&path).unwrap();
+    let off = page as usize + 16 + 4;
+    b[off..off + 4].copy_from_slice(&2u32.to_le_bytes());
+    std::fs::write(&path, &b).unwrap();
+
+    let out = Command::new(cargo_bin("emfor"))
+        .args(["server", "--config"])
+        .arg(dir.path().join("emfor.toml"))
+        .env_remove("RUST_LOG")
+        .output_locked()
+        .unwrap();
+    assert_ne!(out.status.code(), Some(0));
+    assert!(
+        path.exists(),
+        "store must stay in place when one meta page has another version"
+    );
+    assert!(
+        !dir.path().join("state.mdb.corrupt").exists(),
+        "must not be moved aside as corrupt"
+    );
+}
+
+// spectra-scenario: state-store / Closed stdout pipe preserves exit status
+// spectra-scenario: state-store / Full disk on standard output
+#[test]
+fn store_check_stdout_broken_pipe_and_full_disk() {
+    let services = tcp_service("api.svc.emfor", "127.0.0.1:1");
+    let (_dir, path, _page) = stopped_store(&services);
+
+    // Early-closed stdout (broken pipe) preserves exit status 0.
+    let mut child = Command::new(cargo_bin("emfor"))
+        .args(["store-check", "--path"])
+        .arg(&path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn_locked()
+        .unwrap();
+    drop(child.stdout.take());
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(0));
+
+    // Full disk on stdout (Linux only: /dev/full).
+    #[cfg(target_os = "linux")]
+    {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let out = Command::new(cargo_bin("emfor"))
+            .args(["store-check", "--path"])
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(full)
+            .stderr(Stdio::piped())
+            .spawn_locked()
+            .unwrap()
+            .wait_with_output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("cannot write the output"), "{err}");
+    }
 }

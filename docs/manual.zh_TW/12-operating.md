@@ -261,7 +261,7 @@ systemd unit 遇到 1 和 2 不會重新啟動；FreeBSD 的 `daemon(8)` 則是�
   `cannot open state store: /var/lib/emfor/state.mdb.writer: No such file or directory (os error 2)`。
 - daemon 用自己的執行緒 commit，至少每秒一次，每次有變化也會 commit。`sync = false`（預設）時不等磁碟寫完，所以磁碟慢也不會拖慢 heartbeat。store 裡沒有任何資料需要在當機後留下來：daemon 啟動時會重寫每個服務，只有歷史會保留。
 - 啟動時如果發現 store 損毀，會把它移到 `state.mdb.corrupt`、刪掉 lock 檔，再用新的 store 啟動。執行中的應用程式會自己改用新檔案。
-- `emfor store-check [--path <path>] [--config <path>]` 會用同一套頁面結構檢查做唯讀離線健檢，不取得 writer lock 也不搬移檔案。結束碼 `0` 只代表兩個 meta page 與所有可達頁面通過結構檢查（不保證 daemon 會接受該檔案的格式版本或內容）；`1` 代表兩次確認皆為截斷或結構損壞；`2` 代表無法辨識（空檔、非 LMDB、meta page 全零）、缺檔／非一般檔案／不可讀、中途 I/O 錯誤、參數或設定錯誤，或檔案在檢查期間持續變動。
+- `emfor store-check [--path <path>] [--config <path>]` 會做唯讀的離線頁面結構檢查，不取得 writer lock 也不搬移檔案。它對兩個 meta page 的要求比 daemon 啟動檢查更嚴格：兩頁都必須有 `P_META` 旗標、正確的 magic 與格式版本，且 page size 相同。結束碼 `0` 只代表兩個 meta page 與所有可達頁面通過結構檢查（不保證 daemon 會接受該檔案的格式版本或內容）；`1` 代表相隔約 200 ms 的複查也確認截斷或結構損壞；`2` 代表無法辨識（空檔、非 LMDB、兩個 meta page 都無效）、缺檔／非一般檔案／不可讀、中途 I/O 錯誤、參數或設定錯誤，或檔案在檢查期間持續變動。單一 meta page 版本不同時，這個指令會回 `1`，但 daemon 啟動時會保留 store 並拒絕啟動，請一併看 daemon 日誌。如果在 daemon 執行中得到 `1`，先再跑一次（極少數情況下兩次讀取都剛好落在 commit 與補長檔案之間）；如果因為檔案持續變動得到 `2`，請停下 daemon 後再檢查。
 - 快速入門的 store 只有一個服務，回報的是 `emfor_store_used_bytes 32768`。請拿這個 metric 和 `emfor_store_map_size_bytes`（預設 64 MiB）對照著看：store 滿了以後 commit 會失敗，client 很快就會看到 store 過期。調高 `map_size` 要重新啟動。
 - 絕對不要直接改 store 檔案本身（用 `cp` 蓋過去、`truncate`、`>`）：每個映射這個檔案的行程都可能因為 `SIGBUS` 掛掉。要替換的話，先在旁邊寫一個新檔案，再用 `mv` 蓋過去。
 
