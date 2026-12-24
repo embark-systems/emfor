@@ -10,12 +10,14 @@
 | `emfor check-config [--show]` | Validates the config (and starts each plugin to validate its options); `--show` prints the merged config, each value followed by the file that set it (defaults are not added). |
 | `emfor status [--service NAME] [--json] [--watch] [--history]` | Shows what the daemon has published in the store. |
 | `emfor lookup SERVICE [--key KEY] [--explain] [--json] [--dns A\|AAAA]` | Looks up one backend as a client library would. |
+| `emfor store-check [--path PATH]` | Checks the page structure of a store file without changing it; see [The store on disk](#the-store-on-disk). |
 | `emfor --version` | Prints `emfor` and the version number. |
 
 Every command takes `--config PATH` (default `/etc/emfor/emfor.toml`, or
 the one built in, [chapter 4](04-installing.md#the-default-config-path)).
-`status` and `lookup` read only `[store] path` from it; `EMFOR_STORE` is not
-used by them. They need the same read access to the store as an
+`status`, `lookup` and `store-check` read only `[store] path` from it, and
+`store-check --path` does not read it at all; `EMFOR_STORE` is not used by
+them. They need the same read access to the store as an
 application.
 
 ## Signals

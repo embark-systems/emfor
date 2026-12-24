@@ -15,6 +15,15 @@
 //!   magic and version, and the same valid page size; unreadable/unrecognized
 //!   files are never reported as `Valid`.
 //!
+//! Both walk the two trees the file has (the free list and the one database
+//! emfor uses) from the newer meta page and check that every page they reach
+//! is what LMDB would write: its own page number, its type, `lower` and
+//! `upper` in order, every node pointer and node inside the page, every child
+//! and overflow page inside the file, and no page reached twice. A file
+//! shorter than the meta page records is reported first. Pages nobody reaches
+//! are not looked at (a page freed before has any old content). Values are
+//! not interpreted.
+//!
 //! The format is LMDB's on-disk format as of `lmdb-master-sys` 0.2 (data
 //! format version 1, `mdb.c`: `MDB_page`, `MDB_node`, `MDB_meta`).
 

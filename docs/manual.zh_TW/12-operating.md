@@ -10,9 +10,10 @@
 | `emfor check-config [--show]` | 驗證設定（也會啟動每個 plugin，讓它驗證自己的選項）；`--show` 會印出合併後的設定，每個值後面註明是哪個檔案設的（不會補上預設值）。 |
 | `emfor status [--service NAME] [--json] [--watch] [--history]` | 顯示 daemon 在 store 裡發布了哪些內容。 |
 | `emfor lookup SERVICE [--key KEY] [--explain] [--json] [--dns A\|AAAA]` | 跟 client 函式庫一樣，查詢一個 backend。 |
+| `emfor store-check [--path PATH]` | 檢查 store 檔案的頁面結構，不會改動檔案；見[磁碟上的 store](#磁碟上的-store)。 |
 | `emfor --version` | 印出 `emfor` 和版本號。 |
 
-每個指令都可以加 `--config PATH`（預設是 `/etc/emfor/emfor.toml`，或編譯時內建的路徑，[第 4 章](04-installing.md#預設設定檔路徑)）。`status` 和 `lookup` 只會從設定檔讀 `[store] path`，不看 `EMFOR_STORE`。它們需要的 store 讀取權限跟應用程式一樣。
+每個指令都可以加 `--config PATH`（預設是 `/etc/emfor/emfor.toml`，或編譯時內建的路徑，[第 4 章](04-installing.md#預設設定檔路徑)）。`status`、`lookup` 和 `store-check` 只會從設定檔讀 `[store] path`，不看 `EMFOR_STORE`；`store-check` 加了 `--path` 就完全不讀設定檔。它們需要的 store 讀取權限跟應用程式一樣。
 
 ## Signal
 
@@ -269,10 +270,10 @@ systemd unit 遇到 1 和 2 不會重新啟動；FreeBSD 的 `daemon(8)` 則是�
 
   省略 `--path` 時會檢查 `--config` 裡的 `[store] path`。它比 daemon 的啟動檢查更嚴格：兩個 meta page 都必須有效且 page size 相同，所以單一 meta page 版本不同時這裡會回 `1`，但 daemon 會保留 store 並啟動失敗。
 
-  | 結束碼 | 意義 | 建議處理 |
+  | 結束代碼 | 意義 | 建議處理 |
   | --- | --- | --- |
-  | `0` | 兩個 meta page 與所有可達頁面通過結構檢查（不保證 daemon 會接受格式版本或內容）。 | 頁面結構正常；若仍無法啟動，請看 daemon 日誌。 |
-  | `1` | 相隔約 200 ms 的複查也確認截斷或結構損壞。 | 若 daemon 正在執行，先再跑一次；仍回 `1` 時請看 daemon 日誌，必要時移開或替換檔案。 |
+  | `0` | 兩個 meta page 與所有可達頁面通過結構檢查（不保證 daemon 會接受格式版本或內容）。 | 頁面結構正常；若仍無法啟動，請看 daemon 的 log。 |
+  | `1` | 相隔約 200 ms 的複查也確認截斷或結構損壞。 | 若 daemon 正在執行，先再跑一次；仍回 `1` 時請看 daemon 的 log，必要時移開或替換檔案。 |
   | `2` | 無法辨識（空檔、非 LMDB、兩頁 meta 都無效）、缺檔／非一般檔案／不可讀、讀取錯誤、參數或設定錯誤，或檔案持續變動。 | 檢查路徑、權限或設定；若是檔案持續變動，請停下 daemon 後再檢查。 |
 - 快速入門的 store 只有一個服務，回報的是 `emfor_store_used_bytes 32768`。請拿這個 metric 和 `emfor_store_map_size_bytes`（預設 64 MiB）對照著看：store 滿了以後 commit 會失敗，client 很快就會看到 store 過期。調高 `map_size` 要重新啟動。
 - 絕對不要直接改 store 檔案本身（用 `cp` 蓋過去、`truncate`、`>`）：每個映射這個檔案的行程都可能因為 `SIGBUS` 掛掉。要替換的話，先在旁邊寫一個新檔案，再用 `mv` 蓋過去。
