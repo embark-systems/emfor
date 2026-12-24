@@ -17,3 +17,6 @@ locale: tw
 # tools:
 #   - claude
 #   - cursor
+
+# CLI command written into generated tool files (spectra, spxa)
+cli_command: spectra
