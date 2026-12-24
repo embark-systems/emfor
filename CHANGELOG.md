@@ -3,24 +3,17 @@
 ## Unreleased
 
 - **New `emfor store-check` subcommand and `store_pages` fuzz target.**
-  `emfor store-check [--path <path>] [--config <path>]` runs a read-only LMDB
-  page-structure check offline without taking the writer lock or moving files.
-  It is stricter than the daemon's start check (which keeps its existing
-  rules untouched): both meta pages must have `P_META`, matching magic and
-  format version, and the same page size, and when page 0 does not lead to a
-  valid page 1 the command probes power-of-two offsets in 512..=65536. Each
-  attempt re-opens the path via `open_regular` (following symlinks while
-  refusing directories and FIFOs), compares the opened file against the path
-  after reading, retries up to 3 times on change, and re-checks once after
-  ~200 ms on damage (the second check decides). Broken pipes preserve the
-  exit status (`0` page check passed, `1` confirmed damage or truncation, `2`
-  unrecognized format, missing/unreadable/non-regular target, I/O error,
-  invalid config/arguments, or unstable file). `store_pages` is now public
-  with `check_bytes`, `inspect_open_file`, and `cfg(fuzzing)` `fuzz_check`,
-  and has a fuzz target in `fuzz/fuzz_targets/store_pages.rs` seeded with a
-  512-byte-page store (>= 8192 bytes) covering branch, overflow, and free
-  list pages. `tools/docker-fuzz.sh` now fails on target errors and ignores
-  empty `artifacts/` directories.
+  `emfor store-check [--path <path>] [--config <path>]` checks an LMDB store
+  file's page structure read-only without taking the writer lock or moving
+  files. It is stricter than the daemon's start check (which keeps its
+  existing rules): both meta pages must be valid with the same page size. It
+  follows symlinks, refuses directories and FIFOs, retries up to 3 times if
+  the file changes, re-checks once after ~200 ms on damage, preserves exit
+  codes on broken pipes, and exits `0` (page check passed), `1` (confirmed
+  damage or truncation), or `2` (unrecognized format, missing/unreadable target,
+  I/O error, bad config/arguments, or unstable file). A `store_pages` fuzz
+  target covers both rule sets; `tools/docker-fuzz.sh` now fails on target
+  errors and ignores empty `artifacts/` directories.
 - **A reload publishes the new check targets before it tells the check tasks.**
   `Supervisor::sync` sent the new settings to the tasks of kept services and
   started the tasks of new ones, and only then published the targets (and so

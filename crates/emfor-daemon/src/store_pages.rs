@@ -171,31 +171,13 @@ fn slice_reader(data: &[u8]) -> impl Fn(u64, &mut [u8]) -> Result<(), ReadErr> +
     }
 }
 
-/// Check the file at `path` for the daemon's start-time verification.
-///
-/// Keeps the original start-check rules: page size is read only from page 0,
-/// either meta page with matching magic and version is accepted, and
-/// unreadable, short, or unrecognized files return `Ok(())` (left to LMDB).
-pub fn check_file(path: &Path) -> Result<(), String> {
-    let Ok(file) = File::open(path) else {
-        return Ok(());
-    };
-    let Ok(meta) = file.metadata() else {
-        return Ok(());
-    };
-    check_file_with(meta.len(), &file_reader(&file))
-}
-
-type ReadAt<'a> = dyn Fn(u64, &mut [u8]) -> Result<(), ReadErr> + 'a;
-
-fn check_file_with(len: u64, read_at: &ReadAt<'_>) -> Result<(), String> {
-    let mut head = vec![0u8; 4096];
-    if read_at(0, &mut head).is_err() {
-        return Ok(());
-    }
-    let psize = u32_at(&head, PAGE_HEADER + 24) as usize;
-    if !valid_page_size(psize) || len < 2 * psize as u64 {
-        return Ok(());
+/// Shared tree verification for both entry points: checks `truncated_store`,
+/// then walks the free list and data trees, stopping immediately on the first
+/// error so callers map `ReadErr::Io` and `ReadErr::Damaged` consistently.
+fn check_trees(meta: &Meta, len: u64, read_at: &ReadAt<'_>) -> Result<(), ReadErr> {
+    let psize = meta.psize;
+    if let Some(why) = emfor_format::truncated_store(len, meta.last_page, psize as u64) {
+        return Err(ReadErr::Damaged(why));
     }
     let read_page = |n: u64| -> Result<Vec<u8>, ReadErr> {
         let off = n
@@ -208,34 +190,74 @@ fn check_file_with(len: u64, read_at: &ReadAt<'_>) -> Result<(), String> {
         })?;
         Ok(b)
     };
-    let p0 = match read_page(0) {
-        Ok(b) => b,
-        Err(ReadErr::Io(_)) => return Ok(()),
-        Err(ReadErr::Damaged(why)) => return Err(why),
-    };
-    let p1 = match read_page(1) {
-        Ok(b) => b,
-        Err(ReadErr::Io(_)) => return Ok(()),
-        Err(ReadErr::Damaged(why)) => return Err(why),
-    };
-    let Some(meta) = newer_meta(parse_meta_fields(&p0), parse_meta_fields(&p1)) else {
-        return Ok(());
-    };
-    if let Some(why) = emfor_format::truncated_store(len, meta.last_page, psize as u64) {
-        return Err(why);
-    }
     let pages = len / psize as u64;
     let mut seen: HashSet<u64> = HashSet::new();
     for (name, root) in [("free list", meta.free_root), ("data", meta.main_root)] {
         if root == P_INVALID {
             continue;
         }
-        match walk(root, name, psize, pages, &read_page, &mut seen) {
-            Ok(()) | Err(ReadErr::Io(_)) => {}
-            Err(ReadErr::Damaged(why)) => return Err(why),
-        }
+        walk(root, name, psize, pages, &read_page, &mut seen)?;
     }
     Ok(())
+}
+
+/// Check the file at `path` for the daemon's start-time verification.
+///
+/// Keeps the original start-check rules: page size is read only from page 0,
+/// either meta page with matching magic and version is accepted, and
+/// unreadable, short, or unrecognized files return `Ok(())` (left to LMDB).
+pub fn check_file(path: &Path) -> Result<(), String> {
+    // A file that cannot be read (permission, too many open files, a disk
+    // error) is not a file that is damaged: the check is skipped and
+    // `Store::open` reports what it always did.
+    let Ok(file) = File::open(path) else {
+        return Ok(());
+    };
+    let Ok(meta) = file.metadata() else {
+        return Ok(());
+    };
+    check_file_with(meta.len(), &file_reader(&file))
+}
+
+fn check_file_with(len: u64, read_at: &ReadAt<'_>) -> Result<(), String> {
+    let mut head = vec![0u8; 4096];
+    if read_at(0, &mut head).is_err() {
+        return Ok(());
+    }
+    // The page size is in the first meta page (`mm_dbs[0].md_pad`).
+    let psize = u32_at(&head, PAGE_HEADER + 24) as usize;
+    if !valid_page_size(psize) || len < 2 * psize as u64 {
+        return Ok(());
+    }
+    let read_meta_page = |n: u64| -> Result<Vec<u8>, ReadErr> {
+        let off = n
+            .checked_mul(psize as u64)
+            .ok_or_else(|| ReadErr::Damaged(format!("page {n}: offset overflow")))?;
+        let mut b = vec![0u8; psize];
+        read_at(off, &mut b).map_err(|e| match e {
+            ReadErr::Damaged(_) => ReadErr::Damaged(format!("page {n}: unexpected EOF")),
+            ReadErr::Io(msg) => ReadErr::Io(format!("page {n}: {msg}")),
+        })?;
+        Ok(b)
+    };
+    let p0 = match read_meta_page(0) {
+        Ok(b) => b,
+        Err(ReadErr::Io(_)) => return Ok(()),
+        Err(ReadErr::Damaged(why)) => return Err(why),
+    };
+    let p1 = match read_meta_page(1) {
+        Ok(b) => b,
+        Err(ReadErr::Io(_)) => return Ok(()),
+        Err(ReadErr::Damaged(why)) => return Err(why),
+    };
+    let Some(mut meta) = newer_meta(parse_meta_fields(&p0), parse_meta_fields(&p1)) else {
+        return Ok(());
+    };
+    meta.psize = psize;
+    match check_trees(&meta, len, read_at) {
+        Ok(()) | Err(ReadErr::Io(_)) => Ok(()),
+        Err(ReadErr::Damaged(why)) => Err(why),
+    }
 }
 
 /// Strictly check an already-opened store file handle for `emfor store-check`.
@@ -253,11 +275,13 @@ pub fn check_bytes(data: &[u8]) -> CheckOutcome {
     inspect_with(data.len() as u64, &slice_reader(data))
 }
 
+type ReadAt<'a> = dyn Fn(u64, &mut [u8]) -> Result<(), ReadErr> + 'a;
+
 fn inspect_with(len: u64, read_at: &ReadAt<'_>) -> CheckOutcome {
     if len == 0 {
         return CheckOutcome::Unrecognized("file is empty".into());
     }
-    let probe_len = (len as usize).min(4096);
+    let probe_len = len.min(4096) as usize;
     let mut head = vec![0u8; probe_len];
     if let Err(e) = read_at(0, &mut head) {
         return match e {
@@ -286,33 +310,11 @@ fn inspect_with(len: u64, read_at: &ReadAt<'_>) -> CheckOutcome {
         if let Some(b) = parse_meta_strict(&p1)
             && b.psize == a.psize
         {
-            let psize = a.psize;
             let meta = newer_meta(m0, Some(b)).expect("both meta pages are valid");
-            if let Some(why) = emfor_format::truncated_store(len, meta.last_page, psize as u64) {
-                return CheckOutcome::Damaged(why);
-            }
-            let read_page = |n: u64| -> Result<Vec<u8>, ReadErr> {
-                let off = n
-                    .checked_mul(psize as u64)
-                    .ok_or_else(|| ReadErr::Damaged(format!("page {n}: offset overflow")))?;
-                let mut buf = vec![0u8; psize];
-                read_at(off, &mut buf).map_err(|e| match e {
-                    ReadErr::Damaged(_) => ReadErr::Damaged(format!("page {n}: unexpected EOF")),
-                    ReadErr::Io(msg) => ReadErr::Io(format!("page {n}: {msg}")),
-                })?;
-                Ok(buf)
+            return match check_trees(&meta, len, read_at) {
+                Ok(()) => CheckOutcome::Valid,
+                Err(e) => e.into_outcome(),
             };
-            let pages = len / psize as u64;
-            let mut seen: HashSet<u64> = HashSet::new();
-            for (name, root) in [("free list", meta.free_root), ("data", meta.main_root)] {
-                if root == P_INVALID {
-                    continue;
-                }
-                if let Err(e) = walk(root, name, psize, pages, &read_page, &mut seen) {
-                    return e.into_outcome();
-                }
-            }
-            return CheckOutcome::Valid;
         }
     }
 
@@ -404,6 +406,9 @@ fn walk(
         if keys == 0 || (flags == P_BRANCH && keys < 2 && n != root) {
             return bad("no keys");
         }
+        // Nodes of a page are stored one after another from `upper` to the
+        // end of the page, with no gap: LMDB moves them together on every
+        // delete. `spans` collects (start, end) of each node to test that.
         let mut spans: Vec<(usize, usize)> = Vec::with_capacity(keys);
         for i in 0..keys {
             let ptr = u16_at(&p, PAGE_HEADER + 2 * i);
@@ -420,11 +425,13 @@ fn walk(
                 return bad("a key does not fit");
             }
             if flags == P_BRANCH {
+                // A branch node's `lo`, `hi` and `flags` hold the child.
                 let child = lo as u64 | (hi as u64) << 16 | (nflags as u64) << 32;
                 todo.push(child);
                 spans.push((ptr, ptr + (NODE_HEADER + ksize).next_multiple_of(2)));
                 continue;
             }
+            // A leaf node: no sub-database, no duplicates.
             if nflags & !F_BIGDATA != 0 {
                 return bad("a node has flags emfor's database never uses");
             }
@@ -558,6 +565,8 @@ mod tests {
         }
     }
 
+    /// No false alarm on a store LMDB wrote in many different shapes: after
+    /// each of 150 commits of the churn workload the file passes.
     #[test]
     fn every_commit_of_a_churning_store_passes() {
         let dir = tempfile::tempdir().unwrap();
@@ -571,6 +580,9 @@ mod tests {
         }
     }
 
+    /// A file that cannot be opened is not a damaged file: the check is
+    /// skipped and the usual open reports the error (as root, the file opens
+    /// and is intact, which also gives `Ok`).
     #[test]
     fn unreadable_file_is_not_damage() {
         use std::os::unix::fs::PermissionsExt;
@@ -819,6 +831,30 @@ mod tests {
         fail_at(0);
         fail_at(4096);
         fail_at(8192);
+    }
+
+    #[test]
+    fn check_file_stops_on_first_io_error_without_checking_next_tree() {
+        let mut b = synthetic_store(4096);
+        // Extend to 4 pages: page 2 is main root (damaged), page 3 is free list root (returns EIO).
+        b.resize(4 * 4096, 0);
+        let free_root_off = PAGE_HEADER + 24 + 40;
+        let last_pg_off = PAGE_HEADER + 24 + 48 + 48;
+        for m in [0, 1] {
+            let base = m * 4096;
+            b[base + free_root_off..base + free_root_off + 8].copy_from_slice(&3u64.to_le_bytes());
+            b[base + last_pg_off..base + last_pg_off + 8].copy_from_slice(&3u64.to_le_bytes());
+        }
+        // Corrupt data tree root (page 2).
+        b[2 * 4096..3 * 4096].fill(0);
+        let base = slice_reader(&b);
+        let got = check_file_with(b.len() as u64, &|off, buf| {
+            if off == 3 * 4096 {
+                return Err(ReadErr::Io("EIO".into()));
+            }
+            base(off, buf)
+        });
+        assert_eq!(got, Ok(()));
     }
 
     #[test]

@@ -32,7 +32,7 @@ exec docker run --rm -v "$root":/src -w /src/fuzz \
           failed=1
         fi
       else
-        tail -20 "$log" >&2
+        tail -200 "$log" >&2
         echo "ERROR: $t failed" >&2
         failed=1
       fi

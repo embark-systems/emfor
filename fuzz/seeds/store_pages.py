@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Generate fixed 512-byte-page LMDB seed files for fuzz/fuzz_targets/store_pages.rs.
 
-Produces a valid store >= 8192 bytes (so `check_file` reads past its initial
-4096-byte probe) containing:
+Produces a realistic LMDB store >= 8192 bytes (so `check_file` reads past its
+initial 4096-byte probe) containing:
+- even txnid on meta page 0, odd txnid on meta page 1,
 - a branch page (P_BRANCH),
-- an overflow page (P_OVERFLOW), and
-- a non-empty free list tree (free_root != P_INVALID).
+- 11 overflow pages (P_OVERFLOW) holding a 5500-byte value, and
+- a non-empty free list tree referencing an unused page inside the file,
+- realistic md_depth and page/entry counters in both MDB_db descriptors.
 """
 
 import os
@@ -19,20 +21,45 @@ P_LEAF = 0x02
 P_OVERFLOW = 0x04
 P_META = 0x08
 F_BIGDATA = 0x01
-P_INVALID = (1 << 64) - 1
 PAGE_HEADER = 16
 
 
-def pack_meta(pgno: int, last_pgno: int, txnid: int, free_root: int, main_root: int) -> bytes:
+def pack_db(
+    pad: int,
+    flags: int,
+    depth: int,
+    branch_pages: int,
+    leaf_pages: int,
+    overflow_pages: int,
+    entries: int,
+    root: int,
+) -> bytes:
+    # MDB_db: pad (u32), flags (u16), depth (u16), 4 counters (u64), root (u64) = 48 bytes.
+    return struct.pack(
+        "<IHHQQQQQ",
+        pad,
+        flags,
+        depth,
+        branch_pages,
+        leaf_pages,
+        overflow_pages,
+        entries,
+        root,
+    )
+
+
+def pack_meta(
+    pgno: int,
+    last_pgno: int,
+    txnid: int,
+    free_db: bytes,
+    main_db: bytes,
+) -> bytes:
     buf = bytearray(PSIZE)
     struct.pack_into("<QHHH", buf, 0, pgno, 0, P_META, 0)
     struct.pack_into("<IIQQ", buf, PAGE_HEADER, META_MAGIC, DATA_VERSION, 0, 64 * 1024 * 1024)
-    # free db @ 40 (48 bytes)
-    struct.pack_into("<I", buf, PAGE_HEADER + 24, PSIZE)
-    struct.pack_into("<Q", buf, PAGE_HEADER + 24 + 40, free_root)
-    # main db @ 88 (48 bytes)
-    struct.pack_into("<Q", buf, PAGE_HEADER + 24 + 48 + 40, main_root)
-    # last_pgno @ 136, txnid @ 144
+    buf[PAGE_HEADER + 24 : PAGE_HEADER + 24 + 48] = free_db
+    buf[PAGE_HEADER + 24 + 48 : PAGE_HEADER + 24 + 96] = main_db
     struct.pack_into("<QQ", buf, PAGE_HEADER + 24 + 96, last_pgno, txnid)
     return bytes(buf)
 
@@ -86,35 +113,58 @@ def overflow_pages(first_pgno: int, count: int, payload: bytes) -> bytes:
 
 def build_branch_overflow_freelist() -> bytes:
     # Page layout (512 bytes per page, 18 pages = 9216 bytes >= 8192):
-    #   0: meta page 0 (txnid 1)
-    #   1: meta page 1 (txnid 2)
+    #   0: meta page 0 (even txnid = 2)
+    #   1: meta page 1 (odd txnid = 3, newer)
     #   2: main branch page -> leaf 3, leaf 4
     #   3: main leaf page (small key/value)
-    #   4: main leaf page (bigdata -> overflow pages 5..16, 12 pages)
-    #   5..16: overflow pages (count=12, holds 5500 bytes)
-    #   17: free list leaf page (txnid 1 -> 1 freed page)
+    #   4: main leaf page (bigdata -> overflow pages 5..15, 11 pages)
+    #   5..15: 11 overflow pages (11 * 512 = 5632 >= 5500 + 16)
+    #   16: free list leaf page (txnid 1 -> freed unused page 17)
+    #   17: unused freed page inside the file
     big_val = b"x" * 5500
-    ovf_count = 12  # 12 * 512 = 6144 >= 5500 + 16
-    free_pgno = 5 + ovf_count  # 17
-    last_pgno = free_pgno
+    ovf_count = 11
+    free_root = 5 + ovf_count  # 16
+    freed_pgno = free_root + 1  # 17
+    last_pgno = freed_pgno
 
-    meta0 = pack_meta(0, last_pgno=last_pgno, txnid=1, free_root=free_pgno, main_root=2)
-    meta1 = pack_meta(1, last_pgno=last_pgno, txnid=2, free_root=free_pgno, main_root=2)
+    free_db = pack_db(
+        pad=PSIZE,
+        flags=0x08,  # MDB_INTEGERKEY
+        depth=1,
+        branch_pages=0,
+        leaf_pages=1,
+        overflow_pages=0,
+        entries=1,
+        root=free_root,
+    )
+    main_db = pack_db(
+        pad=0,
+        flags=0,
+        depth=2,
+        branch_pages=1,
+        leaf_pages=2,
+        overflow_pages=ovf_count,
+        entries=2,
+        root=2,
+    )
+
+    meta0 = pack_meta(0, last_pgno=last_pgno, txnid=2, free_db=free_db, main_db=main_db)
+    meta1 = pack_meta(1, last_pgno=last_pgno, txnid=3, free_db=free_db, main_db=main_db)
     branch = pack_page(2, P_BRANCH, [branch_node(3, b""), branch_node(4, b"svc/big")])
     leaf_small = pack_page(3, P_LEAF, [leaf_node(b"meta/heartbeat", b"123")])
     leaf_big = pack_page(4, P_LEAF, [leaf_bigdata_node(b"svc/big", len(big_val), 5)])
     ovf = overflow_pages(5, ovf_count, big_val)
-    # Free list entry: key is txnid (8 bytes LE), value is count (u64) + pgno (u64).
+    # Free list entry: key is txnid (8 bytes LE), value is count (u64) + freed pgno (u64).
     free_key = struct.pack("<Q", 1)
-    free_val = struct.pack("<QQ", 1, 99)
-    free_leaf = pack_page(free_pgno, P_LEAF, [leaf_node(free_key, free_val)])
-    return meta0 + meta1 + branch + leaf_small + leaf_big + ovf + free_leaf
+    free_val = struct.pack("<QQ", 1, freed_pgno)
+    free_leaf = pack_page(free_root, P_LEAF, [leaf_node(free_key, free_val)])
+    unused_page = bytes(PSIZE)
+    return meta0 + meta1 + branch + leaf_small + leaf_big + ovf + free_leaf + unused_page
 
 
 def main() -> None:
     out_dir = os.path.join(os.path.dirname(__file__), "store_pages")
     os.makedirs(out_dir, exist_ok=True)
-    # Remove any old seed file from earlier revisions.
     for name in os.listdir(out_dir):
         if name.endswith(".mdb"):
             os.remove(os.path.join(out_dir, name))

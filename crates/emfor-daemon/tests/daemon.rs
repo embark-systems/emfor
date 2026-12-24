@@ -2366,12 +2366,32 @@ fn store_check_subcommand_outcomes() {
     let (dir, path, page) = stopped_store(&services);
     let orig = std::fs::read(&path).unwrap();
 
-    // No subcommand usage lists store-check and exits 2.
-    let (code, _, err) = emfor(&[]);
-    assert_eq!(code, 2);
-    assert!(err.contains("store-check"), "{err}");
+    let snapshot = |d: &Path| -> std::collections::BTreeMap<String, Option<Vec<u8>>> {
+        let mut out = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(d).unwrap() {
+            let e = entry.unwrap();
+            let name = e.file_name().to_string_lossy().into_owned();
+            let data = if e.file_type().unwrap().is_file() {
+                Some(std::fs::read(e.path()).unwrap())
+            } else {
+                None
+            };
+            out.insert(name, data);
+        }
+        out
+    };
 
-    // Intact store passes with explicit --path and ignores missing/bad --config.
+    // No subcommand usage lists all five subcommands and exits 2.
+    for args in [&[][..], &["--config", "/tmp/nonexistent-emfor.toml"][..]] {
+        let (code, _, err) = emfor(args);
+        assert_eq!(code, 2, "{args:?}");
+        for cmd in ["server", "check-config", "status", "lookup", "store-check"] {
+            assert!(err.contains(cmd), "{args:?}: missing {cmd} in {err}");
+        }
+    }
+
+    // Intact store passes with explicit --path and ignores invalid/missing --config.
+    let before_dir = snapshot(dir.path());
     let bad_cfg = dir.path().join("bad.toml");
     std::fs::write(&bad_cfg, "not valid toml = [[[").unwrap();
     let (code, out, err) = emfor(&[
@@ -2382,8 +2402,21 @@ fn store_check_subcommand_outcomes() {
         path.to_str().unwrap(),
     ]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("page check passed"), "{out}");
-    assert_eq!(std::fs::read(&path).unwrap(), orig);
+    assert!(out.contains(path.to_str().unwrap()), "{out}");
+    assert!(out.contains("does not guarantee"), "{out}");
+    let missing_cfg = dir.path().join("does-not-exist.toml");
+    let (code, out, err) = emfor(&[
+        "store-check",
+        "--config",
+        missing_cfg.to_str().unwrap(),
+        "--path",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains(path.to_str().unwrap()), "{out}");
+    assert!(out.contains("does not guarantee"), "{out}");
+    std::fs::remove_file(&bad_cfg).unwrap();
+    assert_eq!(snapshot(dir.path()), before_dir);
 
     // Symlink to intact store follows symlink and exits 0.
     let link = dir.path().join("link.mdb");
@@ -2392,14 +2425,15 @@ fn store_check_subcommand_outcomes() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("page check passed"), "{out}");
 
-    // Truncated store (short by 1 page) exits 1 and leaves the file intact.
+    // Truncated store (short by 1 page) exits 1 and leaves the file unchanged.
     let trunc = dir.path().join("trunc.mdb");
     let tlen = orig.len() - page as usize;
-    std::fs::write(&trunc, &orig[..tlen]).unwrap();
+    let trunc_bytes = orig[..tlen].to_vec();
+    std::fs::write(&trunc, &trunc_bytes).unwrap();
     let (code, _, err) = emfor(&["store-check", "--path", trunc.to_str().unwrap()]);
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("truncated"), "{err}");
-    assert!(trunc.exists());
+    assert_eq!(std::fs::read(&trunc).unwrap(), trunc_bytes);
 
     // Short file (< 2 pages) with recognizable meta page 0 exits 1.
     let short_ok_m0 = dir.path().join("short-m0.mdb");
@@ -2469,59 +2503,63 @@ fn store_check_subcommand_outcomes() {
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("data tree"), "{err}");
 
-    // Empty, non-LMDB, zeroed meta pages, short unrecognizable -> exit 2.
+    // Empty, non-LMDB, zeroed meta pages -> exit 2, message names path and
+    // "unrecognized", and files remain unchanged.
     let empty = dir.path().join("empty.mdb");
     std::fs::write(&empty, b"").unwrap();
-    assert_eq!(
-        emfor(&["store-check", "--path", empty.to_str().unwrap()]).0,
-        2
-    );
+    let (code, _, err) = emfor(&["store-check", "--path", empty.to_str().unwrap()]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains(empty.to_str().unwrap()), "{err}");
+    assert!(err.contains("unrecognized"), "{err}");
+    assert_eq!(std::fs::read(&empty).unwrap(), b"");
 
     let garbage = dir.path().join("garbage.mdb");
-    std::fs::write(&garbage, vec![0x5a_u8; 4 * page as usize]).unwrap();
-    assert_eq!(
-        emfor(&["store-check", "--path", garbage.to_str().unwrap()]).0,
-        2
-    );
+    let garbage_bytes = vec![0x5a_u8; 4 * page as usize];
+    std::fs::write(&garbage, &garbage_bytes).unwrap();
+    let (code, _, err) = emfor(&["store-check", "--path", garbage.to_str().unwrap()]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains(garbage.to_str().unwrap()), "{err}");
+    assert!(err.contains("unrecognized"), "{err}");
+    assert_eq!(std::fs::read(&garbage).unwrap(), garbage_bytes);
 
     let zeroed = dir.path().join("zeroed.mdb");
-    std::fs::write(&zeroed, vec![0u8; 4 * page as usize]).unwrap();
-    assert_eq!(
-        emfor(&["store-check", "--path", zeroed.to_str().unwrap()]).0,
-        2
-    );
+    let zeroed_bytes = vec![0u8; 4 * page as usize];
+    std::fs::write(&zeroed, &zeroed_bytes).unwrap();
+    let (code, _, err) = emfor(&["store-check", "--path", zeroed.to_str().unwrap()]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains(zeroed.to_str().unwrap()), "{err}");
+    assert!(err.contains("unrecognized"), "{err}");
+    assert_eq!(std::fs::read(&zeroed).unwrap(), zeroed_bytes);
 
-    // Missing, directory, FIFO -> exit 2 without blocking or creating files.
+    // Missing, directory, FIFO -> exit 2, stderr names target, no file created.
     let missing = dir.path().join("missing.mdb");
-    assert_eq!(
-        emfor(&["store-check", "--path", missing.to_str().unwrap()]).0,
-        2
-    );
+    let (code, _, err) = emfor(&["store-check", "--path", missing.to_str().unwrap()]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains(missing.to_str().unwrap()), "{err}");
     assert!(!missing.exists());
 
-    assert_eq!(
-        emfor(&["store-check", "--path", dir.path().to_str().unwrap()]).0,
-        2
-    );
+    let (code, _, err) = emfor(&["store-check", "--path", dir.path().to_str().unwrap()]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains(dir.path().to_str().unwrap()), "{err}");
 
     let fifo = dir.path().join("pipe.mdb");
     nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
-    assert_eq!(
-        emfor(&["store-check", "--path", fifo.to_str().unwrap()]).0,
-        2
-    );
+    let (code, _, err) = emfor(&["store-check", "--path", fifo.to_str().unwrap()]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains(fifo.to_str().unwrap()), "{err}");
 
     // Unreadable file -> exit 2 (skipped when running as root, e.g. in Docker).
     // SAFETY: geteuid has no preconditions.
-    if unsafe { libc::geteuid() } != 0 {
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped unreadable-file check: running as root");
+    } else {
         use std::os::unix::fs::PermissionsExt;
         let unreadable = dir.path().join("unreadable.mdb");
         std::fs::write(&unreadable, &orig).unwrap();
         std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
-        assert_eq!(
-            emfor(&["store-check", "--path", unreadable.to_str().unwrap()]).0,
-            2
-        );
+        let (code, _, err) = emfor(&["store-check", "--path", unreadable.to_str().unwrap()]);
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains(unreadable.to_str().unwrap()), "{err}");
     }
 }
 
@@ -2559,9 +2597,16 @@ fn daemon_keeps_store_with_single_meta_page_version_mismatch() {
         .output_locked()
         .unwrap();
     assert_ne!(out.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("MDB_VERSION_MISMATCH"), "{err}");
     assert!(
         path.exists(),
         "store must stay in place when one meta page has another version"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b,
+        "store bytes must stay unchanged"
     );
     assert!(
         !dir.path().join("state.mdb.corrupt").exists(),

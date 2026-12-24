@@ -14,4 +14,4 @@
 ## 3. 文件同步與最終驗證
 
 - [x] 3.1 [after: 1.3, 2.2] 同步更新下列文件：`docs/threat-model.md`（保留 `libemfor` client 列與已知缺口，但把其中的「there is no fuzz target for the store」改成只指 client 的讀取路徑；另加一列記錄 daemon 側 `store_pages` 檢查與 fuzz target）、`docs/manual/03-concepts.md` 與 `docs/manual.zh_TW/03-concepts.md`（指令表）、`docs/manual/12-operating.md` 與 `docs/manual.zh_TW/12-operating.md`（用法、三個結束碼、daemon 執行中得到 1 或 2 時怎麼做、與 daemon 啟動檢查的差異）、`docs/compatibility.md`（子命令與結束碼列）、`docs/deploy/daemon.md`（損壞處理與 `store-check` 搭配說明）以及 `CHANGELOG.md`。驗證：逐項對照實際指令輸出，確認表格、結束碼與訊息一致。
-- [ ] 3.2 [after: 3.1] 執行不帶參數的 `tools/docker-test.sh`（fmt、clippy、全部測試與 doc test）。驗證：結束碼為 0。
+- [x] 3.2 [after: 3.1] 執行不帶參數的 `tools/docker-test.sh`（fmt、clippy、全部測試與 doc test）。驗證：結束碼為 0。

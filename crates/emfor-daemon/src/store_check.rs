@@ -247,65 +247,82 @@ mod tests {
         let chg = || Attempt::Changed;
         let open_fail = || Attempt::OpenFailed("no such file".into());
 
-        let cases: Vec<(&str, Vec<Attempt>, u8, bool)> = vec![
-            ("passed", vec![ok()], EXIT_OK, true),
-            ("changed, passed", vec![chg(), ok()], EXIT_OK, true),
+        let r = Duration::from_millis(20);
+        let c = Duration::from_millis(200);
+        type Case<'a> = (&'a str, Vec<Attempt>, u8, bool, Vec<Duration>);
+        let cases: Vec<Case<'_>> = vec![
+            ("passed", vec![ok()], EXIT_OK, true, vec![]),
+            ("changed, passed", vec![chg(), ok()], EXIT_OK, true, vec![r]),
             (
                 "changed x3, passed",
                 vec![chg(), chg(), chg(), ok()],
                 EXIT_OK,
                 true,
+                vec![r, r, r],
             ),
             (
                 "changed x4",
                 vec![chg(), chg(), chg(), chg()],
                 EXIT_FAILURE,
                 false,
+                vec![r, r, r],
             ),
-            ("not recognized", vec![unrec()], EXIT_FAILURE, false),
-            ("read error", vec![io_err()], EXIT_FAILURE, false),
-            ("damaged, damaged", vec![bad(), bad()], EXIT_DAMAGED, false),
-            ("damaged, passed", vec![bad(), ok()], EXIT_OK, true),
+            ("not recognized", vec![unrec()], EXIT_FAILURE, false, vec![]),
+            ("read error", vec![io_err()], EXIT_FAILURE, false, vec![]),
+            (
+                "damaged, damaged",
+                vec![bad(), bad()],
+                EXIT_DAMAGED,
+                false,
+                vec![c],
+            ),
+            ("damaged, passed", vec![bad(), ok()], EXIT_OK, true, vec![c]),
             (
                 "damaged, not recognized",
                 vec![bad(), unrec()],
                 EXIT_FAILURE,
                 false,
+                vec![c],
             ),
             (
                 "damaged, read error",
                 vec![bad(), io_err()],
                 EXIT_FAILURE,
                 false,
+                vec![c],
             ),
             (
                 "damaged, changed, damaged",
                 vec![bad(), chg(), bad()],
                 EXIT_DAMAGED,
                 false,
+                vec![c, r],
             ),
             (
                 "changed x2, damaged, changed, passed",
                 vec![chg(), chg(), bad(), chg(), ok()],
                 EXIT_OK,
                 true,
+                vec![r, r, c, r],
             ),
             (
                 "changed x2, damaged, changed x2",
                 vec![chg(), chg(), bad(), chg(), chg()],
                 EXIT_FAILURE,
                 false,
+                vec![r, r, c, r],
             ),
             (
                 "damaged, path cannot be opened",
                 vec![bad(), open_fail()],
                 EXIT_FAILURE,
                 false,
+                vec![c],
             ),
         ];
 
         let path = Path::new("/tmp/state.mdb");
-        for (label, seq, want_code, want_stdout) in cases {
+        for (label, seq, want_code, want_stdout, want_sleeps) in cases {
             let mut iter = seq.into_iter();
             let mut sleeps = Vec::new();
             let (code, line, to_stdout) = run_attempts(
@@ -315,6 +332,7 @@ mod tests {
             );
             assert_eq!(code, want_code, "{label}: {line}");
             assert_eq!(to_stdout, want_stdout, "{label}: {line}");
+            assert_eq!(sleeps, want_sleeps, "{label}: unexpected sleep sequence");
             if label == "read error" {
                 assert!(line.contains("EIO"), "{label}: {line}");
             }
