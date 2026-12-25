@@ -1181,3 +1181,49 @@ When `update_silent` stops tracking a `(service, member)` pair as a silent check
 
 - **WHEN** member B is marked silent for service `api.svc.emfor`, remains live, and resumes sending fresh results for that service
 - **THEN** the daemon removes `(api.svc.emfor, B)` from the silent set and logs `member B sends results for service api.svc.emfor again`
+
+---
+### Requirement: Graceful peer leave message
+
+The peer wire protocol SHALL define a `leave` message kind (`Kind::Leave`). On clean shutdown, a daemon with `[peers]` SHALL send one `leave` message to each configured member using its usual message encoding and authentication. A receiver that accepts a valid `leave` message (passing format, auth, sender, site, timestamp, and replay checks) SHALL immediately mark the sender as not live instead of waiting for `LIVE_WINDOW` to expire. Older peers that do not recognize `leave` treat it as an unknown kind without error.
+
+#### Scenario: Clean shutdown marks peer offline immediately
+
+- **WHEN** member B shuts down cleanly and sends a valid `leave` message to member A
+- **THEN** member A marks B as not live immediately rather than waiting 3 seconds for `LIVE_WINDOW` to expire
+
+<!-- @trace
+source: emfor-mtls-and-peer-signals
+updated: 2026-12-25
+code:
+  - crates/emfor-daemon/src/peers/wire.rs
+  - crates/emfor-daemon/src/cli.rs
+  - crates/emfor-check/src/pgsql.rs
+  - docs/manual/06-health-checks.md
+  - docs/manual.zh_TW/06-health-checks.md
+  - crates/emfor-check/src/grpc.rs
+  - crates/emfor-check/src/ldap.rs
+  - crates/emfor-check/src/mongodb.rs
+  - docs/manual/13-security.md
+  - crates/emfor-check/src/amqp.rs
+  - crates/emfor-check/src/net.rs
+  - crates/emfor-check/src/diameter.rs
+  - crates/emfor-check/src/quic.rs
+  - crates/emfor-check/src/options.rs
+  - crates/emfor-daemon/src/peers/group.rs
+  - docs/manual.zh_TW/07-plugins.md
+  - crates/emfor-check/src/redis.rs
+  - crates/emfor-daemon/src/quorum.rs
+  - CHANGELOG.md
+  - crates/emfor-check/src/smtp.rs
+  - crates/emfor-daemon/src/checker/http.rs
+  - crates/emfor-daemon/src/peers/task.rs
+  - docs/manual/11-peer-groups.md
+  - docs/manual.zh_TW/13-security.md
+  - docs/manual/07-plugins.md
+  - docs/manual.zh_TW/11-peer-groups.md
+  - crates/emfor-check/src/sip.rs
+  - crates/emfor-daemon/src/checker/tcp.rs
+tests:
+  - crates/emfor-daemon/tests/peers.rs
+-->

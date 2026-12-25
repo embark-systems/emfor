@@ -66,6 +66,7 @@ Most checks take the same TLS keys:
 | `tls_verify` | boolean | `true` | `false` accepts any certificate. Needs TLS on. |
 | `server_name` | string | the backend IP | The name the certificate must match; also sent as SNI. Needs TLS on. |
 | `ca_file` | absolute path | the system CAs | A PEM file of CA certificates to trust. Checked when the config is loaded, re-read when it changes. Needs TLS on. |
+| `tls_cert_file`, `tls_key_file` | absolute paths | none | A client certificate (PEM) and its private key for mutual TLS. Must be set together, checked to match when the config is loaded, and need TLS on. |
 
 Setting `tls_verify`, `server_name` or `ca_file` without TLS is an error
 (`requires tls = true`; for ldap and smtp `requires tls = true or starttls = true`).

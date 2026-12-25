@@ -713,6 +713,9 @@ async fn run(
         server.shutdown().await;
     }
     supervisor.stop();
+    if let Some(h) = peers {
+        h.stop().await;
+    }
     let (done_tx, done_rx) = oneshot::channel();
     let _ = tx.send(WriterMsg::Shutdown(done_tx));
     let _ = done_rx.await;

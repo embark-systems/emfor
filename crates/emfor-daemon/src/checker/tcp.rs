@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use emfor_tls::{TlsFailure, TlsSettings};
+use emfor_tls::{ClientCertificate, TlsFailure, TlsSettings};
 
 use futures::future::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -39,10 +39,13 @@ impl CheckerFactory for TcpFactory {
                 "tls_verify",
                 "server_name",
                 "ca_file",
+                "tls_cert_file",
+                "tls_key_file",
             ],
             &mut errors,
         );
         let tls = tls_settings(options, &mut errors);
+        let client_certificate = client_certificate_settings(options, tls.is_some(), &mut errors);
         let send = string_option(options, "send", &mut errors);
         let expect = string_option(options, "expect", &mut errors);
         let expect = match (&send, expect) {
@@ -68,6 +71,7 @@ impl CheckerFactory for TcpFactory {
         }
         Ok(Arc::new(TcpChecker {
             tls,
+            client_certificate,
             expect: expect.map(|expect| Expect {
                 send: send.unwrap_or_default().into_bytes(),
                 expect: expect.into_bytes(),
@@ -166,10 +170,62 @@ fn bool_option(
     }
 }
 
+fn client_certificate_settings(
+    options: &toml::Table,
+    tls_on: bool,
+    errors: &mut Vec<OptionError>,
+) -> Option<ClientCertificate> {
+    let file = |key: &str,
+                check: fn(&Path) -> Result<(), String>,
+                errors: &mut Vec<OptionError>|
+     -> Option<PathBuf> {
+        match options.get(key) {
+            None => None,
+            Some(toml::Value::String(p)) => match check(Path::new(p)) {
+                Ok(()) => Some(PathBuf::from(p)),
+                Err(message) => {
+                    errors.push(OptionError::new(key, message));
+                    None
+                }
+            },
+            Some(_) => {
+                errors.push(OptionError::new(key, "must be a string"));
+                None
+            }
+        }
+    };
+    let cert_file = file("tls_cert_file", emfor_tls::check_cert_file, errors);
+    let key_file = file("tls_key_file", emfor_tls::check_key_file, errors);
+    let has = |key: &str| options.contains_key(key);
+    match (has("tls_cert_file"), has("tls_key_file")) {
+        (true, false) => errors.push(OptionError::new("tls_cert_file", "requires tls_key_file")),
+        (false, true) => errors.push(OptionError::new("tls_key_file", "requires tls_cert_file")),
+        _ => {}
+    }
+    if !tls_on {
+        for key in ["tls_cert_file", "tls_key_file"] {
+            if has(key) {
+                errors.push(OptionError::new(key, "requires tls = true"));
+            }
+        }
+        return None;
+    }
+    let client = ClientCertificate {
+        cert_file: cert_file?,
+        key_file: key_file?,
+    };
+    if let Err(message) = emfor_tls::check_client_certificate(&client) {
+        errors.push(OptionError::new("tls_key_file", message));
+        return None;
+    }
+    Some(client)
+}
+
 #[derive(Debug)]
 pub struct TcpChecker {
     /// `Some` with `tls = true`.
     tls: Option<TlsSettings>,
+    client_certificate: Option<ClientCertificate>,
     expect: Option<Expect>,
 }
 
@@ -197,11 +253,23 @@ impl Checker for TcpChecker {
                 };
             };
             let remaining = req.timeout.saturating_sub(start.elapsed());
-            let mut stream =
-                match emfor_tls::handshake(stream, tls, req.target.ip(), remaining).await {
-                    Ok(stream) => stream,
+            let config =
+                match emfor_tls::client_config_with_client(tls, self.client_certificate.as_ref()) {
+                    Ok(c) => c,
                     Err(f) => return tls_result(f),
                 };
+            let mut stream = match emfor_tls::handshake_with_config(
+                stream,
+                config,
+                tls,
+                req.target.ip(),
+                remaining,
+            )
+            .await
+            {
+                Ok(stream) => stream,
+                Err(f) => return tls_result(f),
+            };
             match &self.expect {
                 None => {
                     // Send close_notify; the result does not depend on it.
@@ -702,6 +770,62 @@ expect = "STAT pid""#,
             CheckResult::Error(r) => assert!(r.starts_with("ca_file: "), "{r}"),
             other => panic!("expected error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn client_certificate_options_require_both_and_tls() {
+        let pki = emfor_tls::testing::mutual_pki("db.test", "emfor-client");
+        let dir = tempfile::tempdir().unwrap();
+        let cert = dir.path().join("client.pem");
+        let key = dir.path().join("client.key");
+        std::fs::write(&cert, &pki.client_cert_pem).unwrap();
+        std::fs::write(&key, &pki.client_key_pem).unwrap();
+        let (cert, key) = (cert.display(), key.display());
+
+        let only_cert = checker(&format!("tls = true\ntls_cert_file = \"{cert}\""))
+            .expect_err("missing key must fail");
+        assert!(only_cert.iter().any(|e| e.key == "tls_cert_file"));
+
+        let only_key = checker(&format!("tls = true\ntls_key_file = \"{key}\""))
+            .expect_err("missing cert must fail");
+        assert!(only_key.iter().any(|e| e.key == "tls_key_file"));
+
+        let no_tls = checker(&format!(
+            "tls_cert_file = \"{cert}\"\ntls_key_file = \"{key}\""
+        ))
+        .expect_err("without tls must fail");
+        assert!(no_tls.iter().any(|e| e.key == "tls_cert_file"));
+        assert!(no_tls.iter().any(|e| e.key == "tls_key_file"));
+    }
+
+    #[tokio::test]
+    async fn tls_mutual_handshake_succeeds_with_client_cert() {
+        let pki = emfor_tls::testing::mutual_pki("db.test", "emfor-client");
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca.pem");
+        let cert = dir.path().join("client.pem");
+        let key = dir.path().join("client.key");
+        std::fs::write(&ca, &pki.ca_pem).unwrap();
+        std::fs::write(&cert, &pki.client_cert_pem).unwrap();
+        std::fs::write(&key, &pki.client_key_pem).unwrap();
+        let addr = emfor_tls::testing::tls_server(pki.server_config, b"ok").await;
+
+        let without = format!(
+            "tls = true\nserver_name = \"db.test\"\nca_file = \"{}\"\nexpect = \"ok\"",
+            ca.display()
+        );
+        assert!(matches!(
+            check_with(&without, addr).await,
+            CheckResult::Down(_)
+        ));
+
+        let with_mtls = format!(
+            "tls = true\nserver_name = \"db.test\"\nca_file = \"{}\"\ntls_cert_file = \"{}\"\ntls_key_file = \"{}\"\nexpect = \"ok\"",
+            ca.display(),
+            cert.display(),
+            key.display()
+        );
+        assert_eq!(check_with(&with_mtls, addr).await, CheckResult::Up);
     }
 
     use nix::libc as libc_errno;

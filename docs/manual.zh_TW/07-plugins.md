@@ -51,6 +51,7 @@ plugin 當掉，絕對不會讓 backend 被標成 down：它的檢查結果是 `
 | `tls_verify` | 布林 | `true` | 設成 `false` 會接受任何憑證。要開啟 TLS 才能用。 |
 | `server_name` | 字串 | backend 的 IP | 憑證必須符合的名稱，也會當作 SNI 送出。要開啟 TLS 才能用。 |
 | `ca_file` | 絕對路徑 | 系統的 CA | 一個 PEM 檔，裝著要信任的 CA 憑證。載入設定時會檢查，檔案有變動就重新讀取。要開啟 TLS 才能用。 |
+| `tls_cert_file`、`tls_key_file` | 絕對路徑 | 無 | 用於 mutual TLS 的 client 憑證（PEM）與對應私鑰。兩個必須一起設，載入設定時會檢查兩者是否相符，且需要開啟 TLS 才能用。 |
 
 沒開 TLS 卻設了 `tls_verify`、`server_name` 或 `ca_file`，會被當成錯誤（`requires tls = true`；ldap 和 smtp 是 `requires tls = true or starttls = true`）。
 

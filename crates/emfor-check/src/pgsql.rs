@@ -69,10 +69,11 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
                         .unwrap_or_else(|| req.ip.to_string()),
                 )
                 .ssl_mode(SslMode::Require);
-            let client_config = match net::client_config(tls) {
-                Ok(c) => c,
-                Err(outcome) => return outcome,
-            };
+            let client_config =
+                match net::client_config_with_client(tls, settings.client_certificate.as_ref()) {
+                    Ok(c) => c,
+                    Err(outcome) => return outcome,
+                };
             let connector = MakeRustlsConnect::new((*client_config).clone());
             config
                 .connect(connector)

@@ -153,6 +153,8 @@ struct PeerState {
     /// `emp3` set. In memory only, so `EMP2` after a start and for a member
     /// just added, until a message from it is accepted.
     v3: bool,
+    /// Wire format of the last accepted message from this member (`EMP1`..`EMP4`).
+    format: Option<&'static str>,
 }
 
 /// One datagram of a message and the members it goes to.
@@ -429,7 +431,20 @@ impl Group {
                             msg.from
                         );
                     }
-                    if !p.live {
+                    p.format = Some(match format {
+                        Format::Plain => "EMP1",
+                        Format::Encrypted => "EMP2",
+                        Format::EncryptedV3 => "EMP3",
+                        Format::EncryptedV4 => "EMP4",
+                    });
+                    if matches!(msg.kind, Kind::Leave) {
+                        p.seen = None;
+                        if p.live {
+                            p.live = false;
+                            tracing::info!(peer = %msg.from, "peer {} left", msg.from);
+                            self.publish_live();
+                        }
+                    } else if !p.live {
                         p.live = true;
                         tracing::info!(peer = %msg.from, "peer {} is live", msg.from);
                         self.publish_live();
@@ -696,6 +711,15 @@ impl Group {
         self.others()
             .into_iter()
             .map(|m| (m, self.is_live(m)))
+            .collect()
+    }
+
+    /// The wire format (`EMP1`..`EMP4`) last accepted from each member that
+    /// has sent at least one message.
+    pub fn member_formats(&self) -> Vec<(SocketAddr, &'static str)> {
+        self.others()
+            .into_iter()
+            .filter_map(|m| self.peers.get(&m)?.format.map(|f| (m, f)))
             .collect()
     }
 
@@ -1977,5 +2001,20 @@ mod tests {
             Err(Reject::Sender)
         );
         assert!(g.clock_samples().is_empty());
+    }
+
+    #[test]
+    fn leave_marks_member_offline_and_records_format() {
+        let start = Instant::now();
+        let t = 1_763_000_000_000u64;
+        let mut g = group(start);
+        let hb = encode(&msg(B, 1, 1, t, Kind::Heartbeat(Vec::new())), KEY);
+        g.accept(&hb, addr(B), t, start).unwrap();
+        assert!(g.is_live(addr(B)));
+        assert_eq!(g.member_formats(), vec![(addr(B), "EMP1")]);
+
+        let leave = encode(&msg(B, 1, 2, t + 100, Kind::Leave), KEY);
+        g.accept(&leave, addr(B), t + 100, start).unwrap();
+        assert!(!g.is_live(addr(B)));
     }
 }

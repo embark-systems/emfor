@@ -1345,3 +1345,54 @@ code:
   - docs/manual/06-health-checks.md
   - docs/manual/13-security.md
 -->
+
+---
+### Requirement: Client certificate mTLS across TLS-capable checks
+
+All TLS-capable built-in checkers (`tcp`, `http`) and `emfor-check` plugins (`grpc`, `quic`, `redis`, `mysql`, `pgsql`, `ldap`, `sip`, `smtp`, `amqp`, `mongodb`, and existing `diameter`) SHALL accept optional `tls_cert_file` and `tls_key_file` options, reusing `emfor-tls` client certificate validation and hot-reload caching. Both options SHALL be set together; setting only one SHALL fail config validation. The `http` checker SHALL include both files in its client rebuild version check so rotated certificates take effect without restarting the daemon.
+
+#### Scenario: Incomplete mTLS configuration is rejected
+
+- **WHEN** a TLS-capable service sets `tls_cert_file` without `tls_key_file` (or vice versa)
+- **THEN** config validation fails naming the missing paired option
+
+#### Scenario: TCP and HTTP checks present a client certificate
+
+- **WHEN** a service with `check = "tcp"` (with TLS) or `check = "http"` (HTTPS) sets valid `tls_cert_file` and `tls_key_file` against a backend requiring mutual TLS
+- **THEN** the handshake succeeds and the backend is reported `up`
+
+<!-- @trace
+source: emfor-mtls-and-peer-signals
+updated: 2026-12-25
+code:
+  - crates/emfor-daemon/src/peers/wire.rs
+  - crates/emfor-daemon/src/cli.rs
+  - crates/emfor-check/src/pgsql.rs
+  - docs/manual/06-health-checks.md
+  - docs/manual.zh_TW/06-health-checks.md
+  - crates/emfor-check/src/grpc.rs
+  - crates/emfor-check/src/ldap.rs
+  - crates/emfor-check/src/mongodb.rs
+  - docs/manual/13-security.md
+  - crates/emfor-check/src/amqp.rs
+  - crates/emfor-check/src/net.rs
+  - crates/emfor-check/src/diameter.rs
+  - crates/emfor-check/src/quic.rs
+  - crates/emfor-check/src/options.rs
+  - crates/emfor-daemon/src/peers/group.rs
+  - docs/manual.zh_TW/07-plugins.md
+  - crates/emfor-check/src/redis.rs
+  - crates/emfor-daemon/src/quorum.rs
+  - CHANGELOG.md
+  - crates/emfor-check/src/smtp.rs
+  - crates/emfor-daemon/src/checker/http.rs
+  - crates/emfor-daemon/src/peers/task.rs
+  - docs/manual/11-peer-groups.md
+  - docs/manual.zh_TW/13-security.md
+  - docs/manual/07-plugins.md
+  - docs/manual.zh_TW/11-peer-groups.md
+  - crates/emfor-check/src/sip.rs
+  - crates/emfor-daemon/src/checker/tcp.rs
+tests:
+  - crates/emfor-daemon/tests/peers.rs
+-->

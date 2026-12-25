@@ -291,6 +291,9 @@ struct SummaryMember {
     live: bool,
     /// This daemon's services whose tag the member announces.
     services_off: Vec<String>,
+    /// Wire format last accepted from this member (`EMP1`..`EMP4`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -853,6 +856,18 @@ impl Quorum {
         clock_offsets: &[(SocketAddr, i64)],
         now: Instant,
     ) -> String {
+        self.summary_full(members, clock_offsets, &[], now)
+    }
+
+    /// [`Quorum::summary_with_clock`] with the wire format last accepted from
+    /// each member (`EMP1`..`EMP4`).
+    pub fn summary_full(
+        &self,
+        members: &[(SocketAddr, bool)],
+        clock_offsets: &[(SocketAddr, i64)],
+        member_formats: &[(SocketAddr, &'static str)],
+        now: Instant,
+    ) -> String {
         let mut st = self.state();
         st.mismatches
             .retain(|_, at| now.duration_since(*at) < MISMATCH_KEEP);
@@ -876,6 +891,10 @@ impl Quorum {
                             .cloned()
                             .collect()
                     }),
+                    format: member_formats
+                        .iter()
+                        .find(|(addr, _)| addr == a)
+                        .map(|(_, f)| *f),
                 })
                 .collect(),
             digest_mismatch: mismatches
@@ -2107,5 +2126,16 @@ mod tests {
         }
         assert_eq!(q.silent_count(), 0);
         assert_eq!(count("sends results for service"), members.len());
+    }
+
+    #[test]
+    fn summary_full_includes_member_format_when_known() {
+        let now = Instant::now();
+        let q = Quorum::new(addr("127.0.0.1:5302"));
+        let member = addr("127.0.0.1:5303");
+        let s = q.summary_full(&[(member, true)], &[], &[(member, "EMP3")], now);
+        assert!(s.contains("\"format\":\"EMP3\""), "{s}");
+        let s_none = q.summary_full(&[(member, false)], &[], &[], now);
+        assert!(!s_none.contains("\"format\""), "{s_none}");
     }
 }

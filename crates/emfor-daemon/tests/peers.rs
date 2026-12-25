@@ -251,7 +251,7 @@ fn member_stops_and_member_added_on_reload() {
         da.has_line(&format!("emfor_peer_up{{peer=\"{b}\"}} 0"))
     });
     assert!(stopped.elapsed() <= Duration::from_secs(4) + Duration::from_millis(500));
-    da.wait_log(&format!("peer {b} is not live"));
+    da.wait_log(&format!("peer {b} left"));
 
     let c = sockets(|| UdpSocket::bind("127.0.0.1:0")).expect("C can bind");
     c.set_read_timeout(Some(Duration::from_secs(3)))
@@ -823,7 +823,7 @@ fn services_another_member_leaves_out() {
     let mut seen = false;
     while first.elapsed() < Duration::from_secs(2) {
         if member(&d)
-            == serde_json::json!({"addr": other.to_string(), "live": true, "services_off": ["api.svc.emfor"]})
+            == serde_json::json!({"addr": other.to_string(), "format": "EMP3", "live": true, "services_off": ["api.svc.emfor"]})
         {
             seen = true;
             break;
@@ -838,7 +838,7 @@ fn services_another_member_leaves_out() {
     });
     wait_within("its services forgotten", Duration::from_secs(2), || {
         member(&d)
-            == serde_json::json!({"addr": other.to_string(), "live": false, "services_off": []})
+            == serde_json::json!({"addr": other.to_string(), "format": "EMP3", "live": false, "services_off": []})
     });
 }
 
@@ -1331,4 +1331,36 @@ fn encrypt_follows_reloads() {
     wait_within("EMP2 after the reload", Duration::from_secs(3), || {
         next_datagram(&other)[..4] == *b"EMP2"
     });
+}
+
+// spectra-scenario: peer-group / Graceful peer leave message
+#[test]
+fn leave_marks_stopped_peer_offline_promptly() {
+    let held = sockets(|| TcpListener::bind("127.0.0.1:0")).expect("the backend can listen");
+    let backend = held.local_addr().expect("the backend has an address");
+    let (a, b) = (free_udp(), free_udp());
+    let da = spawn(|dir, m| config(dir, m, a, &[a, b], backend, ""));
+    let mut db = spawn(|dir, m| config(dir, m, b, &[a, b], backend, ""));
+    for d in [&da, &db] {
+        d.wait_log(HEALTHY);
+    }
+    wait_within("both members live", Duration::from_secs(5), || {
+        da.has_line(&format!("emfor_peer_up{{peer=\"{b}\"}} 1"))
+            && db.has_line(&format!("emfor_peer_up{{peer=\"{a}\"}} 1"))
+    });
+
+    let started = Instant::now();
+    db.signal(Signal::SIGTERM);
+    db.wait();
+    da.wait_log(&format!("peer {b} left"));
+    wait_within(
+        "B marked not live immediately after leave",
+        Duration::from_millis(1500),
+        || da.has_line(&format!("emfor_peer_up{{peer=\"{b}\"}} 0")),
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(2500),
+        "leave took {:?}",
+        started.elapsed()
+    );
 }

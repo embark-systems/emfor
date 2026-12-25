@@ -108,10 +108,11 @@ peers: 2/2 live
 peers: 1/2 live, not live 127.0.0.3:5302, too few live members to vote
 ```
 
-（這裡算的是**其他**成員。）只要最近 3 秒內收到某個成員送來的有效訊息，那個成員就算存活。log 會先寫
+（這裡算的是**其他**成員。）只要最近 3 秒內收到某個成員送來的有效訊息，那個成員就算存活。正常關閉時，成員會盡力送出一則 `leave` 訊息，讓其他成員立刻將它標記為不存活，不必等滿 3 秒。`meta/peers` 的 `members` 項目也會帶上選用的 `format` 欄位（`"EMP1"`–`"EMP4"`），顯示最近從該成員接受的協定格式，方便確認什麼時候可以安全地把 `accept_plaintext` 設成 `false`。log 會先寫
 `peer group on 127.0.0.1:5302 with 2 other members`，接著是
 `peer 127.0.0.2:5302 is live`，後來是
-`peer 127.0.0.3:5302 is not live (no valid message for 3s)`。
+`peer 127.0.0.3:5302 is not live (no valid message for 3s)` 或
+`peer 127.0.0.3:5302 left`。
 
 這些輸出來自同一個 Debian 容器上的三個 daemon（`127.0.0.1`–`127.0.0.3`）；跨真實主機、走真實網路的群組，沒有為了這份手冊試過。
 

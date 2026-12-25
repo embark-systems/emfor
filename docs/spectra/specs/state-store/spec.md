@@ -1153,3 +1153,49 @@ When the start-time store verification cannot complete because the writer lock c
 
 - **WHEN** an existing store has a reachable data page overwritten with random bytes, zero bytes, or a changed header byte that LMDB does not report
 - **THEN** the daemon replaces it at start without ending with `SIGSEGV` or `SIGBUS` (unreachable freed pages are not covered)
+
+---
+### Requirement: Negotiated peer format in meta/peers
+
+Each member entry in `meta/peers` (`members[]`) SHALL include an optional `format` string (`"EMP1"`, `"EMP2"`, `"EMP3"`, or `"EMP4"`) reporting the datagram format last negotiated or accepted for that member, omitted when no message has been exchanged yet. It SHALL NOT include per-heartbeat timestamps (such as `last_seen_ms`) so steady-state heartbeats do not cause extra store commits. `meta/schema_version` SHALL remain unchanged.
+
+#### Scenario: Format recorded without extra heartbeat writes
+
+- **WHEN** member A exchanges encrypted `EMP3` heartbeats with member B
+- **THEN** `meta/peers` shows `"format":"EMP3"` for B, and subsequent unchanged heartbeats do not trigger additional `meta/peers` writes
+
+<!-- @trace
+source: emfor-mtls-and-peer-signals
+updated: 2026-12-25
+code:
+  - crates/emfor-daemon/src/peers/wire.rs
+  - crates/emfor-daemon/src/cli.rs
+  - crates/emfor-check/src/pgsql.rs
+  - docs/manual/06-health-checks.md
+  - docs/manual.zh_TW/06-health-checks.md
+  - crates/emfor-check/src/grpc.rs
+  - crates/emfor-check/src/ldap.rs
+  - crates/emfor-check/src/mongodb.rs
+  - docs/manual/13-security.md
+  - crates/emfor-check/src/amqp.rs
+  - crates/emfor-check/src/net.rs
+  - crates/emfor-check/src/diameter.rs
+  - crates/emfor-check/src/quic.rs
+  - crates/emfor-check/src/options.rs
+  - crates/emfor-daemon/src/peers/group.rs
+  - docs/manual.zh_TW/07-plugins.md
+  - crates/emfor-check/src/redis.rs
+  - crates/emfor-daemon/src/quorum.rs
+  - CHANGELOG.md
+  - crates/emfor-check/src/smtp.rs
+  - crates/emfor-daemon/src/checker/http.rs
+  - crates/emfor-daemon/src/peers/task.rs
+  - docs/manual/11-peer-groups.md
+  - docs/manual.zh_TW/13-security.md
+  - docs/manual/07-plugins.md
+  - docs/manual.zh_TW/11-peer-groups.md
+  - crates/emfor-check/src/sip.rs
+  - crates/emfor-daemon/src/checker/tcp.rs
+tests:
+  - crates/emfor-daemon/tests/peers.rs
+-->

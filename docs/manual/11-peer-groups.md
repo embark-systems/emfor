@@ -222,10 +222,16 @@ peers: 1/2 live, not live 127.0.0.3:5302, too few live members to vote
 ```
 
 (The counts are of the **other** members.) A member is live while a valid
-message from it arrived in the last 3 seconds. The log says
+message from it arrived in the last 3 seconds. On a clean shutdown, a member
+sends a best-effort `leave` message so other members mark it not live right
+away instead of waiting 3 seconds. Each entry in `meta/peers`'s `members` list
+also includes an optional `format` field (`"EMP1"`–`"EMP4"`) showing the last
+accepted wire format from that member, to help verify when it is safe to turn
+`accept_plaintext = false`. The log says
 `peer group on 127.0.0.1:5302 with 2 other members`, then
 `peer 127.0.0.2:5302 is live`, and later
-`peer 127.0.0.3:5302 is not live (no valid message for 3s)`.
+`peer 127.0.0.3:5302 is not live (no valid message for 3s)` or
+`peer 127.0.0.3:5302 left`.
 
 These outputs come from three daemons on one Debian container
 (`127.0.0.1`–`127.0.0.3`); a group across real hosts and a real network was

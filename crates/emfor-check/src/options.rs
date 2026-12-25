@@ -19,6 +19,8 @@ const COMMON: &[&str] = &[
     "tls_verify",
     "server_name",
     "ca_file",
+    "tls_cert_file",
+    "tls_key_file",
 ];
 
 /// The largest `max_lag`, in seconds (one day).
@@ -48,7 +50,7 @@ impl Role {
 
 /// TLS settings; present only with `tls = true` (or, for ldap,
 /// `starttls = true`).
-pub use emfor_tls::TlsSettings;
+pub use emfor_tls::{ClientCertificate, TlsSettings};
 
 /// Validated `check_options`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -59,6 +61,8 @@ pub struct Settings {
     /// Seconds a replica may lag; set only with `role = "replica"`.
     pub max_lag: Option<u64>,
     pub tls: Option<TlsSettings>,
+    /// Optional mutual-TLS client certificate; present only when `tls` is set.
+    pub client_certificate: Option<ClientCertificate>,
     /// ldap: upgrade a plaintext connection with StartTLS (`tls` then holds
     /// the TLS settings).
     pub starttls: bool,
@@ -238,6 +242,13 @@ fn parse_with(
         read_files,
         &mut errors,
     );
+    let client_certificate = client_certificate(
+        options,
+        tls_on || starttls,
+        requires,
+        read_files,
+        &mut errors,
+    );
 
     if errors.is_empty() {
         Ok(Settings {
@@ -247,11 +258,58 @@ fn parse_with(
             max_lag,
             starttls,
             tls,
+            client_certificate,
             database,
         })
     } else {
         Err(errors)
     }
+}
+
+/// `tls_cert_file` and `tls_key_file`: both or neither, only when TLS is on.
+pub(crate) fn client_certificate(
+    options: &Options,
+    tls_on: bool,
+    requires: &str,
+    read_files: bool,
+    errors: &mut Vec<OptionError>,
+) -> Option<ClientCertificate> {
+    let file =
+        |key: &str, check: fn(&Path) -> Result<(), String>, errors: &mut Vec<OptionError>| {
+            let path = Path::new(string(options, key, errors)?);
+            match check_file(path, read_files, check) {
+                Ok(()) => Some(path.to_path_buf()),
+                Err(message) => {
+                    errors.push(OptionError::new(key, message));
+                    None
+                }
+            }
+        };
+    let cert_file: Option<PathBuf> = file("tls_cert_file", emfor_tls::check_cert_file, errors);
+    let key_file: Option<PathBuf> = file("tls_key_file", emfor_tls::check_key_file, errors);
+    let has = |key: &str| options.contains_key(key);
+    match (has("tls_cert_file"), has("tls_key_file")) {
+        (true, false) => errors.push(OptionError::new("tls_cert_file", "requires tls_key_file")),
+        (false, true) => errors.push(OptionError::new("tls_key_file", "requires tls_cert_file")),
+        _ => {}
+    }
+    if !tls_on {
+        for key in ["tls_cert_file", "tls_key_file"] {
+            if has(key) {
+                errors.push(OptionError::new(key, requires));
+            }
+        }
+        return None;
+    }
+    let client = ClientCertificate {
+        cert_file: cert_file?,
+        key_file: key_file?,
+    };
+    if read_files && let Err(message) = emfor_tls::check_client_certificate(&client) {
+        errors.push(OptionError::new("tls_key_file", message));
+        return None;
+    }
+    Some(client)
 }
 
 pub(crate) fn non_empty_string(

@@ -6,7 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use emfor_tls::{FileVersion, TlsSettings};
+use emfor_tls::{ClientCertificate, FileVersion, TlsSettings};
 use futures::future::BoxFuture;
 use reqwest::redirect::Policy;
 
@@ -21,6 +21,8 @@ const ALLOWED: &[&str] = &[
     "tls_verify",
     "expect_body",
     "ca_file",
+    "tls_cert_file",
+    "tls_key_file",
 ];
 
 /// Longest `expect_body`, as for the tcp checker's `expect`.
@@ -52,6 +54,8 @@ pub struct HttpOptions {
     pub tls_verify: bool,
     /// PEM file of the CA certificates to trust instead of the system's.
     pub ca_file: Option<PathBuf>,
+    /// Optional client certificate and private key for mutual TLS.
+    pub client_certificate: Option<ClientCertificate>,
     /// Bytes the body must contain; the body is read only when this is set.
     pub expect_body: Option<Vec<u8>>,
 }
@@ -183,6 +187,8 @@ fn parse_options(options: &toml::Table) -> Result<HttpOptions, Vec<OptionError>>
         }
     };
 
+    let client_certificate = parse_client_certificate(options, https, &mut errors);
+
     if errors.is_empty() {
         Ok(HttpOptions {
             path,
@@ -191,6 +197,7 @@ fn parse_options(options: &toml::Table) -> Result<HttpOptions, Vec<OptionError>>
             expect_status,
             tls_verify,
             ca_file,
+            client_certificate,
             expect_body,
         })
     } else {
@@ -234,8 +241,68 @@ fn parse_status_item(item: &toml::Value) -> Result<StatusRange, String> {
     }
 }
 
-/// A client and the version of the `ca_file` it was built from.
-type BuiltClient = (Option<FileVersion>, reqwest::Client);
+/// `tls_cert_file` and `tls_key_file`: both or neither, only with `scheme = "https"`.
+fn parse_client_certificate(
+    options: &toml::Table,
+    https: bool,
+    errors: &mut Vec<OptionError>,
+) -> Option<ClientCertificate> {
+    let file = |key: &str,
+                check: fn(&Path) -> Result<(), String>,
+                errors: &mut Vec<OptionError>|
+     -> Option<PathBuf> {
+        match options.get(key) {
+            None => None,
+            Some(toml::Value::String(p)) => match check(Path::new(p)) {
+                Ok(()) => Some(PathBuf::from(p)),
+                Err(message) => {
+                    errors.push(OptionError::new(key, message));
+                    None
+                }
+            },
+            Some(_) => {
+                errors.push(OptionError::new(key, "must be a string"));
+                None
+            }
+        }
+    };
+    let cert_file = file("tls_cert_file", emfor_tls::check_cert_file, errors);
+    let key_file = file("tls_key_file", emfor_tls::check_key_file, errors);
+    let has = |key: &str| options.contains_key(key);
+    match (has("tls_cert_file"), has("tls_key_file")) {
+        (true, false) => errors.push(OptionError::new("tls_cert_file", "requires tls_key_file")),
+        (false, true) => errors.push(OptionError::new("tls_key_file", "requires tls_cert_file")),
+        _ => {}
+    }
+    if !https {
+        for key in ["tls_cert_file", "tls_key_file"] {
+            if has(key) {
+                errors.push(OptionError::new(key, "requires scheme = \"https\""));
+            }
+        }
+        return None;
+    }
+    let client = ClientCertificate {
+        cert_file: cert_file?,
+        key_file: key_file?,
+    };
+    if let Err(message) = emfor_tls::check_client_certificate(&client) {
+        errors.push(OptionError::new("tls_key_file", message));
+        return None;
+    }
+    Some(client)
+}
+
+/// File versions tracked to rebuild the cached `reqwest::Client` on rotation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClientFilesVersion {
+    ca: Option<FileVersion>,
+    cert: Option<FileVersion>,
+    key: Option<FileVersion>,
+}
+
+/// A client and the versions of the TLS files it was built from.
+type BuiltClient = (ClientFilesVersion, reqwest::Client);
 
 #[derive(Debug)]
 pub struct HttpChecker {
@@ -258,15 +325,29 @@ impl HttpChecker {
     async fn client_for(&self, target: SocketAddr) -> Result<reqwest::Client, String> {
         let name = self.host_name();
         let key = name.map(|_| target);
-        // A replaced or rewritten `ca_file` makes the cached client stale:
-        // it is built again, so the file takes effect without a reload.
-        let version = self
-            .opts
-            .ca_file
-            .as_deref()
-            // Not with verification off: the file is not used then.
-            .filter(|_| !skip_cert_verification(self.opts.https, self.opts.tls_verify))
-            .and_then(emfor_tls::file_version);
+        // A replaced or rewritten `ca_file` or client certificate makes the
+        // cached client stale: rebuild so rotations take effect without reload.
+        let version = ClientFilesVersion {
+            ca: self
+                .opts
+                .ca_file
+                .as_deref()
+                // Not with verification off: the file is not used then.
+                .filter(|_| !skip_cert_verification(self.opts.https, self.opts.tls_verify))
+                .and_then(emfor_tls::file_version),
+            cert: self
+                .opts
+                .client_certificate
+                .as_ref()
+                .filter(|_| self.opts.https)
+                .and_then(|c| emfor_tls::file_version(&c.cert_file)),
+            key: self
+                .opts
+                .client_certificate
+                .as_ref()
+                .filter(|_| self.opts.https)
+                .and_then(|c| emfor_tls::file_version(&c.key_file)),
+        };
         if let Some((built_from, c)) = self
             .clients
             .lock()
@@ -309,6 +390,23 @@ impl HttpChecker {
                 .map_err(|e| format!("ca_file: {e}"))?;
             b = b.tls_certs_only(certs);
         }
+        if let (true, Some(client_cert)) = (self.opts.https, &self.opts.client_certificate) {
+            let (mut cert_f, _) = emfor_tls::open_regular(&client_cert.cert_file)
+                .map_err(|e| format!("tls_cert_file: {e}"))?;
+            let mut pem = emfor_tls::read_limited(&mut cert_f, 1 << 20)
+                .map_err(|e| format!("tls_cert_file: {e}"))?;
+            if !pem.ends_with(b"\n") {
+                pem.push(b'\n');
+            }
+            let (mut key_f, _) = emfor_tls::open_regular(&client_cert.key_file)
+                .map_err(|e| format!("tls_key_file: {e}"))?;
+            let key_pem = emfor_tls::read_limited(&mut key_f, 1 << 20)
+                .map_err(|e| format!("tls_key_file: {e}"))?;
+            pem.extend_from_slice(&key_pem);
+            let identity =
+                reqwest::Identity::from_pem(&pem).map_err(|e| format!("tls_key_file: {e}"))?;
+            b = b.identity(identity);
+        }
         if let Some(name) = name {
             b = b.resolve(name, target);
         }
@@ -318,7 +416,9 @@ impl HttpChecker {
             Err(e) => return Err(e.to_string()),
         };
         let mut clients = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = clients.entry(key).or_insert_with(|| (version, c.clone()));
+        let entry = clients
+            .entry(key)
+            .or_insert_with(|| (version.clone(), c.clone()));
         if entry.0 != version {
             *entry = (version, c.clone());
         }
@@ -721,6 +821,72 @@ mod tests {
         let after = checker.check(req(addr)).await;
         assert!(matches!(after, CheckResult::Down(_)), "{after:?}");
         assert_eq!(checker.clients.lock().unwrap().len(), 1, "one client kept");
+    }
+
+    #[test]
+    fn client_certificate_options_require_both_and_https() {
+        let pki = emfor_tls::testing::mutual_pki("ca.test", "emfor-client");
+        let dir = tempfile::tempdir().unwrap();
+        let cert = dir.path().join("client.pem");
+        let key = dir.path().join("client.key");
+        std::fs::write(&cert, &pki.client_cert_pem).unwrap();
+        std::fs::write(&key, &pki.client_key_pem).unwrap();
+        let (cert, key) = (cert.display(), key.display());
+
+        let only_cert = super::parse_options(
+            &format!("scheme = \"https\"\ntls_cert_file = \"{cert}\"")
+                .parse::<toml::Table>()
+                .unwrap(),
+        )
+        .unwrap_err();
+        assert!(only_cert.iter().any(|e| e.key == "tls_cert_file"));
+
+        let only_key = super::parse_options(
+            &format!("scheme = \"https\"\ntls_key_file = \"{key}\"")
+                .parse::<toml::Table>()
+                .unwrap(),
+        )
+        .unwrap_err();
+        assert!(only_key.iter().any(|e| e.key == "tls_key_file"));
+
+        let plain = super::parse_options(
+            &format!("scheme = \"http\"\ntls_cert_file = \"{cert}\"\ntls_key_file = \"{key}\"")
+                .parse::<toml::Table>()
+                .unwrap(),
+        )
+        .unwrap_err();
+        assert!(plain.iter().any(|e| e.key == "tls_cert_file"));
+        assert!(plain.iter().any(|e| e.key == "tls_key_file"));
+    }
+
+    #[tokio::test]
+    async fn https_mutual_handshake_succeeds_with_client_cert() {
+        let pki = emfor_tls::testing::mutual_pki("ca.test", "emfor-client");
+        let addr = emfor_tls::testing::https_server(pki.server_config.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca.pem");
+        let cert = dir.path().join("client.pem");
+        let key = dir.path().join("client.key");
+        std::fs::write(&ca, &pki.ca_pem).unwrap();
+        std::fs::write(&cert, &pki.client_cert_pem).unwrap();
+        std::fs::write(&key, &pki.client_key_pem).unwrap();
+
+        assert!(matches!(
+            tls_checker(&ca).check(req(addr)).await,
+            CheckResult::Down(_)
+        ));
+
+        let opts = format!(
+            "scheme = \"https\"\nhost_header = \"ca.test\"\nca_file = \"{}\"\ntls_cert_file = \"{}\"\ntls_key_file = \"{}\"",
+            ca.display(),
+            cert.display(),
+            key.display()
+        );
+        let mtls = HttpChecker {
+            opts: super::parse_options(&opts.parse::<toml::Table>().unwrap()).unwrap(),
+            clients: Mutex::new(HashMap::new()),
+        };
+        assert_eq!(mtls.check(req(addr)).await, CheckResult::Up);
     }
 
     fn req(addr: SocketAddr) -> CheckRequest {

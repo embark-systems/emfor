@@ -4,6 +4,20 @@
 
 ### New
 
+- **Mutual TLS (`tls_cert_file` / `tls_key_file`) across TLS-capable checks.**
+  Previously only `diameter` accepted client certificates; `tcp` (with TLS),
+  `http` (HTTPS), and the TLS-capable `emfor-check` plugins (`redis`, `ldap`,
+  `pgsql`, `grpc`, `quic`, `sip`, `smtp`, `amqp`, `mongodb`) now accept the
+  same paired options, with `http` rebuilding its cached client when either
+  file changes.
+- **Negotiated peer wire format in `meta/peers`.** Each entry in
+  `meta/peers` `members[]` now includes an optional `"format"` (`"EMP1"`..`"EMP4"`)
+  showing the last accepted format for that member, without adding per-heartbeat
+  writes.
+- **Graceful peer `leave` message.** On clean shutdown a daemon with `[peers]`
+  sends one best-effort `leave` datagram to each member; receivers mark the
+  sender not live immediately instead of waiting for the 3-second liveness
+  window. Older peers treat `leave` as an unknown kind.
 - **The daemon checks an existing store before it starts.** A data page of the
   store damaged in a way LMDB does not report ended the daemon with `SIGSEGV`
   or `SIGBUS` when it read or wrote it (a test on 2026-12-06, Linux arm64,

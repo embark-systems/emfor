@@ -11,9 +11,19 @@ use http::{HeaderMap, Request};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::net::{self, io_failure};
-use crate::options::{TlsSettings, boolean, string, tls_settings};
+use crate::options::{
+    ClientCertificate, TlsSettings, boolean, client_certificate, string, tls_settings,
+};
 
-const KEYS: &[&str] = &["service", "tls", "tls_verify", "server_name", "ca_file"];
+const KEYS: &[&str] = &[
+    "service",
+    "tls",
+    "tls_verify",
+    "server_name",
+    "ca_file",
+    "tls_cert_file",
+    "tls_key_file",
+];
 
 /// The longest `service`.
 const MAX_SERVICE: usize = 256;
@@ -48,6 +58,7 @@ pub struct Settings {
     /// The service to ask about; empty for the whole server.
     pub service: String,
     pub tls: Option<TlsSettings>,
+    pub client_certificate: Option<ClientCertificate>,
 }
 
 /// Parse and validate the `grpc` plugin's options; `read_files` also
@@ -75,8 +86,19 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         read_files,
         &mut errors,
     );
+    let client_certificate = client_certificate(
+        options,
+        tls_on,
+        "requires tls = true",
+        read_files,
+        &mut errors,
+    );
     if errors.is_empty() {
-        Ok(Settings { service, tls })
+        Ok(Settings {
+            service,
+            tls,
+            client_certificate,
+        })
     } else {
         Err(errors)
     }
@@ -93,7 +115,7 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
     let Some(tls) = &settings.tls else {
         return call(tcp, "http", &authority, &settings.service).await;
     };
-    let config = match net::client_config(tls) {
+    let config = match net::client_config_with_client(tls, settings.client_certificate.as_ref()) {
         Ok(c) => c,
         Err(outcome) => return outcome,
     };
@@ -736,6 +758,7 @@ mod tests {
         let settings = Settings {
             service: "orders.v1.Orders".into(),
             tls: None,
+            client_certificate: None,
         };
         assert_eq!(check(&req(addr), &settings).await, CheckOutcome::Up);
         let (parts, body) = seen.lock().unwrap().take().unwrap();
@@ -800,6 +823,7 @@ mod tests {
         let settings = Settings {
             service: String::new(),
             tls: tls_settings_for(dir.path().join("ca.pem")),
+            client_certificate: None,
         };
         assert_eq!(check(&req(addr), &settings).await, CheckOutcome::Up);
         let (parts, _) = seen.lock().unwrap().take().unwrap();
@@ -816,6 +840,7 @@ mod tests {
         let settings = Settings {
             service: String::new(),
             tls: tls_settings_for(dir.path().join("ca.pem")),
+            client_certificate: None,
         };
         assert_eq!(
             check(&req(addr), &settings).await,
@@ -827,6 +852,7 @@ mod tests {
         let settings = Settings {
             service: String::new(),
             tls: tls_settings_for(dir.path().join("ca.pem")),
+            client_certificate: None,
         };
         match check(&req(addr), &settings).await {
             CheckOutcome::Down(r) => assert!(r.starts_with("tls: "), "{r}"),

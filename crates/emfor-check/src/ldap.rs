@@ -44,7 +44,14 @@ async fn connect(
     settings: &Settings,
 ) -> Result<(Box<dyn Stream>, i32), CheckOutcome> {
     if !settings.starttls {
-        let conn = net::open(req.ip, req.port, settings.tls.as_ref(), req.timeout).await?;
+        let conn = net::open_with_client(
+            req.ip,
+            req.port,
+            settings.tls.as_ref(),
+            settings.client_certificate.as_ref(),
+            req.timeout,
+        )
+        .await?;
         return Ok((conn, 1));
     }
     let start = Instant::now();
@@ -55,7 +62,8 @@ async fn connect(
         .as_ref()
         .expect("the ldap options parser always sets `tls` when `starttls` is true");
     let remaining = req.timeout.saturating_sub(start.elapsed());
-    let conn = emfor_tls::handshake(tcp, tls, req.ip, remaining)
+    let config = net::client_config_with_client(tls, settings.client_certificate.as_ref())?;
+    let conn = emfor_tls::handshake_with_config(tcp, config, tls, req.ip, remaining)
         .await
         .map_err(net::tls_outcome)?;
     Ok((Box::new(conn), 2))

@@ -15,13 +15,15 @@ use serde_json::Value;
 use tokio::sync::OnceCell;
 
 use crate::net;
-use crate::options::{boolean, string, tls_settings};
+use crate::options::{ClientCertificate, boolean, client_certificate, string, tls_settings};
 
 const KEYS: &[&str] = &[
     "alpn",
     "tls_verify",
     "server_name",
     "ca_file",
+    "tls_cert_file",
+    "tls_key_file",
     "http3",
     "path",
     "host_header",
@@ -66,6 +68,7 @@ pub struct Settings {
     pub alpn: Vec<Vec<u8>>,
     /// Certificate checks; QUIC is always TLS 1.3.
     pub tls: TlsSettings,
+    pub client_certificate: Option<ClientCertificate>,
     /// The HTTP/3 request, with `http3 = true`.
     pub http3: Option<Http3>,
 }
@@ -103,6 +106,7 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
     let alpn = alpn(options, &mut errors);
     // QUIC is always encrypted, so the TLS options never need `tls = true`.
     let tls = tls_settings(options, true, "", read_files, &mut errors);
+    let client_certificate = client_certificate(options, true, "", read_files, &mut errors);
     let http3_on = boolean(options, "http3", false, &mut errors);
     if http3_on
         && let Some(alpn) = &alpn
@@ -121,7 +125,12 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         None
     };
     match (alpn, tls) {
-        (Some(alpn), Some(tls)) if errors.is_empty() => Ok(Settings { alpn, tls, http3 }),
+        (Some(alpn), Some(tls)) if errors.is_empty() => Ok(Settings {
+            alpn,
+            tls,
+            client_certificate,
+            http3,
+        }),
         _ => Err(errors),
     }
 }
@@ -286,7 +295,7 @@ async fn run(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
 /// The QUIC client configuration: `emfor-tls` trust and verification,
 /// TLS 1.3 only, the `alpn` values, no 0-RTT.
 fn client_config(settings: &Settings) -> Result<quinn::ClientConfig, CheckOutcome> {
-    let tls = net::client_config(&settings.tls)?;
+    let tls = net::client_config_with_client(&settings.tls, settings.client_certificate.as_ref())?;
     let mut tls = (*tls).clone();
     tls.alpn_protocols.clone_from(&settings.alpn);
     tls.enable_early_data = false;

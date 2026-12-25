@@ -107,13 +107,25 @@ pub async fn open(
     tls: Option<&TlsSettings>,
     timeout: Duration,
 ) -> Result<Box<dyn Stream>, CheckOutcome> {
+    open_with_client(ip, port, tls, None, timeout).await
+}
+
+/// Like [`open`], optionally presenting a mutual-TLS client certificate.
+pub async fn open_with_client(
+    ip: IpAddr,
+    port: u16,
+    tls: Option<&TlsSettings>,
+    client: Option<&emfor_tls::ClientCertificate>,
+    timeout: Duration,
+) -> Result<Box<dyn Stream>, CheckOutcome> {
     let start = Instant::now();
     let stream = connect(ip, port).await?;
     let Some(tls) = tls else {
         return Ok(Box::new(stream));
     };
     let remaining = timeout.saturating_sub(start.elapsed());
-    let stream = emfor_tls::handshake(stream, tls, ip, remaining)
+    let config = client_config_with_client(tls, client)?;
+    let stream = emfor_tls::handshake_with_config(stream, config, tls, ip, remaining)
         .await
         .map_err(tls_outcome)?;
     Ok(Box::new(stream))
@@ -339,7 +351,14 @@ pub fn authority_host(server_name: &str) -> String {
 }
 
 pub fn client_config(tls: &TlsSettings) -> Result<std::sync::Arc<ClientConfig>, CheckOutcome> {
-    emfor_tls::client_config(tls).map_err(tls_outcome)
+    client_config_with_client(tls, None)
+}
+
+pub fn client_config_with_client(
+    tls: &TlsSettings,
+    client: Option<&emfor_tls::ClientCertificate>,
+) -> Result<std::sync::Arc<ClientConfig>, CheckOutcome> {
+    emfor_tls::client_config_with_client(tls, client).map_err(tls_outcome)
 }
 
 /// The CA certificates to trust when verifying, see

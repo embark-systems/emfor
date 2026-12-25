@@ -13,7 +13,8 @@ use tokio::io::AsyncWriteExt;
 use crate::frame::{Frame, FrameError, FrameReader};
 use crate::net::{self, Stream, io_failure};
 use crate::options::{
-    TlsSettings, boolean, file, read_password, read_validated_password_file, string, tls_settings,
+    ClientCertificate, TlsSettings, boolean, client_certificate, file, read_password,
+    read_validated_password_file, string, tls_settings,
 };
 
 const KEYS: &[&str] = &[
@@ -25,6 +26,8 @@ const KEYS: &[&str] = &[
     "tls_verify",
     "server_name",
     "ca_file",
+    "tls_cert_file",
+    "tls_key_file",
 ];
 
 /// The longest reply read, header included.
@@ -77,6 +80,7 @@ pub struct Settings {
     pub auth_source: String,
     pub role: Option<Role>,
     pub tls: Option<TlsSettings>,
+    pub client_certificate: Option<ClientCertificate>,
 }
 
 /// Parse and validate the `mongodb` plugin's options; `read_files` also
@@ -142,6 +146,13 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         read_files,
         &mut errors,
     );
+    let client_certificate = client_certificate(
+        options,
+        tls_on,
+        "requires tls = true",
+        read_files,
+        &mut errors,
+    );
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -150,6 +161,7 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         auth_source: auth_source.unwrap_or_else(|| "admin".to_owned()),
         role,
         tls,
+        client_certificate,
     })
 }
 
@@ -189,7 +201,15 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
             Err(reason) => return CheckOutcome::Error(reason),
         },
     };
-    let stream = match net::open(req.ip, req.port, settings.tls.as_ref(), req.timeout).await {
+    let stream = match net::open_with_client(
+        req.ip,
+        req.port,
+        settings.tls.as_ref(),
+        settings.client_certificate.as_ref(),
+        req.timeout,
+    )
+    .await
+    {
         Ok(s) => s,
         Err(outcome) => return outcome,
     };
@@ -1104,6 +1124,7 @@ mod tests {
             auth_source: "admin".into(),
             role,
             tls: None,
+            client_certificate: None,
         }
     }
 

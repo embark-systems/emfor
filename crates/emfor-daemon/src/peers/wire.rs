@@ -65,6 +65,8 @@ pub enum Kind {
     Heartbeat(Vec<u32>),
     Down(Down),
     Result(ResultMsg),
+    /// The sender is shutting down cleanly and should be marked offline at once.
+    Leave,
     /// A kind this version does not know (a newer member): it counts for
     /// liveness only.
     Unknown(String),
@@ -178,6 +180,7 @@ pub(super) fn payload_for(msg: &Message, overhead: usize) -> Vec<u8> {
                 wire.off = Some(tags.iter().map(|t| format!("{t:08x}")).collect());
             }
         }
+        Kind::Leave => wire.kind = "leave".into(),
         Kind::Unknown(k) => wire.kind = k.clone(),
         Kind::Down(d) => {
             wire.kind = "down".into();
@@ -314,6 +317,7 @@ pub(super) fn parse_payload(payload: &[u8]) -> Option<Message> {
                 .and_then(serde_json::Value::as_u64)
                 .filter(|ms| *ms > 0)?,
         }),
+        "leave" => Kind::Leave,
         other => Kind::Unknown(other.to_string()),
     };
     Some(Message {
@@ -358,6 +362,7 @@ mod tests {
             down("connection refused"),
             result(Outcome::Up),
             result(Outcome::Down("connect: Connection refused".into())),
+            Kind::Leave,
         ] {
             let m = msg(B, 0xaaaa_aaaa_aaaa_aaaa, 42, 1_763_000_000_123, kind);
             let data = encode(&m, KEY);

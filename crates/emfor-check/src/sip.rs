@@ -19,6 +19,8 @@ const KEYS: &[&str] = &[
     "tls_verify",
     "server_name",
     "ca_file",
+    "tls_cert_file",
+    "tls_key_file",
     "uri",
     "from",
     "expect_status",
@@ -44,6 +46,7 @@ pub struct Settings {
     pub transport: Transport,
     /// Present only with `tls = true` (and then `transport` is TCP).
     pub tls: Option<TlsSettings>,
+    pub client_certificate: Option<crate::options::ClientCertificate>,
     /// `uri`; `None` for the default, `sip:<backend>`.
     pub uri: Option<String>,
     pub from: String,
@@ -81,6 +84,13 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         read_files,
         &mut errors,
     );
+    let client_certificate = crate::options::client_certificate(
+        options,
+        tls_on,
+        "requires tls = true",
+        read_files,
+        &mut errors,
+    );
 
     let uri = sip_uri(options, "uri", &mut errors);
     let from = sip_uri(options, "from", &mut errors).unwrap_or_else(|| DEFAULT_FROM.to_owned());
@@ -110,6 +120,7 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         Some(transport) if errors.is_empty() => Ok(Settings {
             transport,
             tls,
+            client_certificate,
             uri,
             from,
             expect_status,
@@ -421,7 +432,8 @@ async fn tcp(
         None => (Box::new(stream), "TCP"),
         Some(tls) => {
             let remaining = req.timeout.saturating_sub(start.elapsed());
-            let stream = emfor_tls::handshake(stream, tls, req.ip, remaining)
+            let config = net::client_config_with_client(tls, settings.client_certificate.as_ref())?;
+            let stream = emfor_tls::handshake_with_config(stream, config, tls, req.ip, remaining)
                 .await
                 .map_err(net::tls_outcome)?;
             (Box::new(stream), "TLS")

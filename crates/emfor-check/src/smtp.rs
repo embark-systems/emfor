@@ -8,7 +8,9 @@ use emfor_plugin::{CheckOutcome, CheckRequest, OptionError, Options};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::net::{self, Stream, io_failure};
-use crate::options::{TlsSettings, boolean, string, tls_settings};
+use crate::options::{
+    ClientCertificate, TlsSettings, boolean, client_certificate, string, tls_settings,
+};
 
 const KEYS: &[&str] = &[
     "helo",
@@ -17,6 +19,8 @@ const KEYS: &[&str] = &[
     "tls_verify",
     "server_name",
     "ca_file",
+    "tls_cert_file",
+    "tls_key_file",
 ];
 
 /// Longest reply line, CRLF included (RFC 5321 allows 512; servers write
@@ -35,6 +39,7 @@ pub struct Settings {
     pub starttls: bool,
     /// TLS settings, with `tls = true` (TLS from the start) or `starttls`.
     pub tls: Option<TlsSettings>,
+    pub client_certificate: Option<ClientCertificate>,
 }
 
 /// Parse and validate the `smtp` plugin's options; `read_files` also
@@ -66,11 +71,19 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         read_files,
         &mut errors,
     );
+    let client_certificate = client_certificate(
+        options,
+        tls_on || starttls,
+        "requires tls = true or starttls = true",
+        read_files,
+        &mut errors,
+    );
     if errors.is_empty() {
         Ok(Settings {
             helo,
             starttls,
             tls,
+            client_certificate,
         })
     } else {
         Err(errors)
@@ -108,11 +121,16 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
 
     if let (Some(tls), false) = (tls, settings.starttls) {
         let remaining = req.timeout.saturating_sub(start.elapsed());
-        let stream: Box<dyn Stream> = match emfor_tls::handshake(tcp, tls, req.ip, remaining).await
+        let config = match net::client_config_with_client(tls, settings.client_certificate.as_ref())
         {
-            Ok(s) => Box::new(s),
-            Err(f) => return net::tls_outcome(f),
+            Ok(c) => c,
+            Err(outcome) => return outcome,
         };
+        let stream: Box<dyn Stream> =
+            match emfor_tls::handshake_with_config(tcp, config, tls, req.ip, remaining).await {
+                Ok(s) => Box::new(s),
+                Err(f) => return net::tls_outcome(f),
+            };
         return converse(stream, &helo).await;
     }
 
@@ -140,7 +158,11 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
     // Anything the server sent after its 220 is discarded (RFC 3207
     // section 4.2): it must not be read as a reply over TLS.
     let remaining = req.timeout.saturating_sub(start.elapsed());
-    let stream = match emfor_tls::handshake(tcp, tls, req.ip, remaining).await {
+    let config = match net::client_config_with_client(tls, settings.client_certificate.as_ref()) {
+        Ok(c) => c,
+        Err(outcome) => return outcome,
+    };
+    let stream = match emfor_tls::handshake_with_config(tcp, config, tls, req.ip, remaining).await {
         Ok(s) => s,
         Err(f) => return net::tls_outcome(f),
     };

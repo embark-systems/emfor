@@ -123,7 +123,7 @@ pub struct PeersHandle {
     pub targets: Targets,
     /// The first value of `meta/peers`, written in the start transaction.
     pub initial_state: String,
-    settings: watch::Sender<PeerSettings>,
+    settings: Option<watch::Sender<PeerSettings>>,
     task: JoinHandle<()>,
 }
 
@@ -139,14 +139,22 @@ impl PeersHandle {
 
     /// Apply new members, secret file, site, `encrypt` and `accept_plaintext`.
     pub fn reload(&self, config: &PeersConfig, site: &str) {
-        self.settings.send_replace(PeerSettings {
-            members: config.members.clone(),
-            secret_file: config.secret_file.clone(),
-            site: site.to_string(),
-            encrypt: config.encrypt,
-            accept_plaintext: config.accept_plaintext,
-            cipher: config.cipher,
-        });
+        if let Some(settings) = &self.settings {
+            settings.send_replace(PeerSettings {
+                members: config.members.clone(),
+                secret_file: config.secret_file.clone(),
+                site: site.to_string(),
+                encrypt: config.encrypt,
+                accept_plaintext: config.accept_plaintext,
+                cipher: config.cipher,
+            });
+        }
+    }
+
+    /// Stop the peer task cleanly so it sends a best-effort `leave` message.
+    pub async fn stop(mut self) {
+        self.settings.take();
+        let _ = tokio::time::timeout(Duration::from_millis(300), &mut self.task).await;
     }
 }
 
@@ -332,7 +340,7 @@ fn start_with_reader(
         quorum,
         targets,
         initial_state,
-        settings: settings_tx,
+        settings: Some(settings_tx),
         task,
     }
 }
@@ -715,7 +723,7 @@ fn received(group: &Group, targets: &Targets, quorum: &Quorum, msg: &Message, no
             }
         }
         Kind::Heartbeat(tags) => quorum.set_member_tags_at(msg.from, tags, stamp),
-        Kind::Unknown(_) => {}
+        Kind::Leave | Kind::Unknown(_) => {}
     }
 }
 
@@ -790,9 +798,10 @@ async fn run(
                     .stats()
                     .silent_checkers
                     .store(quorum.silent_count() as u64, Ordering::Relaxed);
-                state.publish(quorum.summary_with_clock(
+                state.publish(quorum.summary_full(
                     &group.members_live(),
                     &group.clock_offsets(),
+                    &group.member_formats(),
                     now,
                 ));
                 let batches = group.encode(Kind::Heartbeat(quorum.off_tags()), unix_ms(), now);
@@ -846,7 +855,15 @@ async fn run(
             }
             changed = settings.changed() => {
                 if changed.is_err() {
-                    return; // handle dropped
+                    // Handle dropped on clean shutdown: send one best-effort
+                    // `leave` message so other members mark us offline at once.
+                    let batches = group.encode(Kind::Leave, unix_ms(), Instant::now());
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(200),
+                        send_all(&socket, &batches),
+                    )
+                    .await;
+                    return;
                 }
                 let s = settings.borrow_and_update().clone();
                 quorum.retain_members(&s.members);

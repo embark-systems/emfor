@@ -4,7 +4,6 @@
 
 use std::io;
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use emfor_plugin::{CheckOutcome, CheckRequest, OptionError, Options};
@@ -15,7 +14,7 @@ use tokio::time::Instant;
 
 use crate::frame::{Frame, FrameError, FrameReader};
 use crate::net::{self, Stream, io_failure};
-use crate::options::{boolean, check_file, string, tls_settings};
+use crate::options::{boolean, client_certificate, string, tls_settings};
 
 const KEYS: &[&str] = &[
     "origin_host",
@@ -149,7 +148,13 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         read_files,
         &mut errors,
     );
-    let client_certificate = client_certificate(options, tls_on, read_files, &mut errors);
+    let client_certificate = client_certificate(
+        options,
+        tls_on,
+        "requires tls = true",
+        read_files,
+        &mut errors,
+    );
 
     let settings = match (origin_host, origin_realm) {
         (Some(origin_host), Some(origin_realm)) if errors.is_empty() => Settings {
@@ -205,53 +210,6 @@ fn request_fits(settings: &Settings) -> Result<(), OptionError> {
              above Diameter's {MAX_LENGTH}-byte message limit"
         ),
     ))
-}
-
-/// `tls_cert_file` and `tls_key_file`: both or neither, only with TLS.
-fn client_certificate(
-    options: &Options,
-    tls_on: bool,
-    read_files: bool,
-    errors: &mut Vec<OptionError>,
-) -> Option<ClientCertificate> {
-    let file =
-        |key: &str, check: fn(&Path) -> Result<(), String>, errors: &mut Vec<OptionError>| {
-            let path = Path::new(string(options, key, errors)?);
-            match check_file(path, read_files, check) {
-                Ok(()) => Some(path.to_path_buf()),
-                Err(message) => {
-                    errors.push(OptionError::new(key, message));
-                    None
-                }
-            }
-        };
-    let cert_file: Option<PathBuf> = file("tls_cert_file", emfor_tls::check_cert_file, errors);
-    let key_file: Option<PathBuf> = file("tls_key_file", emfor_tls::check_key_file, errors);
-    let has = |key: &str| options.contains_key(key);
-    match (has("tls_cert_file"), has("tls_key_file")) {
-        (true, false) => errors.push(OptionError::new("tls_cert_file", "requires tls_key_file")),
-        (false, true) => errors.push(OptionError::new("tls_key_file", "requires tls_cert_file")),
-        _ => {}
-    }
-    if !tls_on {
-        for key in ["tls_cert_file", "tls_key_file"] {
-            if has(key) {
-                errors.push(OptionError::new(key, "requires tls = true"));
-            }
-        }
-        return None;
-    }
-    let client = ClientCertificate {
-        cert_file: cert_file?,
-        key_file: key_file?,
-    };
-    // Each file is usable on its own; build the client configuration a
-    // check builds, which also needs the key to fit the certificate.
-    if read_files && let Err(message) = emfor_tls::check_client_certificate(&client) {
-        errors.push(OptionError::new("tls_key_file", message));
-        return None;
-    }
-    Some(client)
 }
 
 /// A required DiameterIdentity option.
@@ -801,6 +759,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::net::SocketAddr;
+    use std::path::Path;
     use tokio::io::AsyncReadExt;
     use tokio::net::{TcpListener, TcpStream};
 

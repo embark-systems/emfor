@@ -21,6 +21,8 @@ const KEYS: &[&str] = &[
     "tls_verify",
     "server_name",
     "ca_file",
+    "tls_cert_file",
+    "tls_key_file",
 ];
 
 /// The longest `user` and `vhost` (a short string on the wire).
@@ -63,6 +65,7 @@ pub struct Settings {
     pub password_file: PathBuf,
     pub vhost: String,
     pub tls: Option<TlsSettings>,
+    pub client_certificate: Option<crate::options::ClientCertificate>,
 }
 
 /// Parse and validate the `amqp` plugin's options; `read_files` also
@@ -106,6 +109,13 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
         read_files,
         &mut errors,
     );
+    let client_certificate = crate::options::client_certificate(
+        options,
+        tls_on,
+        "requires tls = true",
+        read_files,
+        &mut errors,
+    );
     // Start-Ok carries the password, so its length depends on the user.
     if read_files
         && let (Some(user), Some(path)) = (&user, &password_file)
@@ -120,6 +130,7 @@ pub fn parse(options: &Options, read_files: bool) -> Result<Settings, Vec<Option
             password_file,
             vhost,
             tls,
+            client_certificate,
         }),
         _ => Err(errors),
     }
@@ -160,7 +171,15 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
     if let Err(message) = login_fits(&settings.user, &password) {
         return CheckOutcome::Error(format!("password_file: {message}"));
     }
-    let stream = match net::open(req.ip, req.port, settings.tls.as_ref(), req.timeout).await {
+    let stream = match net::open_with_client(
+        req.ip,
+        req.port,
+        settings.tls.as_ref(),
+        settings.client_certificate.as_ref(),
+        req.timeout,
+    )
+    .await
+    {
         Ok(s) => s,
         Err(outcome) => return outcome,
     };
@@ -767,6 +786,7 @@ mod tests {
             password_file,
             vhost: "/".into(),
             tls: None,
+            client_certificate: None,
         }
     }
 

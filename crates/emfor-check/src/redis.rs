@@ -19,7 +19,15 @@ pub async fn check(req: &CheckRequest, settings: &Settings) -> CheckOutcome {
         },
         None => None,
     };
-    let mut conn = match net::open(req.ip, req.port, settings.tls.as_ref(), req.timeout).await {
+    let mut conn = match net::open_with_client(
+        req.ip,
+        req.port,
+        settings.tls.as_ref(),
+        settings.client_certificate.as_ref(),
+        req.timeout,
+    )
+    .await
+    {
         Ok(c) => c,
         Err(outcome) => return outcome,
     };
