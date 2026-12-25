@@ -784,11 +784,28 @@ impl Quorum {
             }
             for (service, member) in old_pairs.keys() {
                 if !now_pairs.contains_key(&(*service, *member)) {
-                    tracing::info!(
-                        service = %service,
-                        member = %member,
-                        "member {member} sends results for service {service} again",
-                    );
+                    let tag = service_tag(service);
+                    let announces = st.member_tags.get(member).is_some_and(|t| t.contains(&tag));
+                    let resumed = st.live.contains(member)
+                        && !announces
+                        && st.watch.iter().any(|(key, w)| {
+                            key.0 == *service
+                                && w.members.contains(member)
+                                && kept_vote(&st, key, *member, &w.digest, now).is_some()
+                        });
+                    if resumed {
+                        tracing::info!(
+                            service = %service,
+                            member = %member,
+                            "member {member} sends results for service {service} again",
+                        );
+                    } else {
+                        tracing::info!(
+                            service = %service,
+                            member = %member,
+                            "member {member} is no longer tracked as silent for service {service}",
+                        );
+                    }
                 }
             }
         }
@@ -1868,6 +1885,55 @@ mod tests {
                 n => Err(format!("{n} lines")),
             }
         });
+    }
+
+    /// Spec peer-group "Silent member goes offline".
+    // spectra-scenario: peer-group / Silent member goes offline
+    #[test]
+    #[tracing_test::traced_test]
+    fn silent_member_going_offline_does_not_log_recovery() {
+        let start = Instant::now();
+        let q = quorum();
+        run_silent(&q, start, 0, 10, ONE_SEC, &["10.0.0.8:5302"]);
+        assert_eq!(q.silent_count(), 1);
+        // .6 stops sending heartbeats (goes offline).
+        q.set_live([
+            addr("10.0.0.7:5302"),
+            addr("10.0.0.8:5302"),
+            addr("10.0.0.9:5302"),
+        ]);
+        run_silent(&q, start, 11, 12, ONE_SEC, &["10.0.0.8:5302"]);
+        assert_eq!(q.silent_count(), 0);
+        assert!(!logs_contain(
+            "sends results for service api.svc.emfor again"
+        ));
+        assert!(logs_contain(
+            "member 10.0.0.6:5302 is no longer tracked as silent for service api.svc.emfor"
+        ));
+    }
+
+    /// Spec peer-group "Silent member resumes sending results".
+    // spectra-scenario: peer-group / Silent member resumes sending results
+    #[test]
+    #[tracing_test::traced_test]
+    fn silent_member_resumes_sending_results() {
+        let start = Instant::now();
+        let q = quorum();
+        run_silent(&q, start, 0, 10, ONE_SEC, &["10.0.0.8:5302"]);
+        assert_eq!(q.silent_count(), 1);
+        run_silent(
+            &q,
+            start,
+            11,
+            12,
+            ONE_SEC,
+            &["10.0.0.8:5302", "10.0.0.6:5302"],
+        );
+        assert_eq!(q.silent_count(), 0);
+        assert!(logs_contain(
+            "member 10.0.0.6:5302 sends results for service api.svc.emfor again"
+        ));
+        assert!(!logs_contain("is no longer tracked as silent"));
     }
 
     /// Spec peer-group "A slower service waits longer".

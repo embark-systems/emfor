@@ -548,18 +548,18 @@ When the daemon, while starting, opening the store or reading it before the firs
 
 #### Scenario: Data page overwritten with random bytes
 
-- **WHEN** `/tmp/t/state.mdb` holds a store of about 74 pages and one data page is overwritten with random bytes that LMDB does not report as an error, and the daemon starts with `path = "/tmp/t/state.mdb"`
-- **THEN** the daemon does not end with `SIGSEGV` or `SIGBUS`; it logs a warning containing `/tmp/t/state.mdb`, `/tmp/t/state.mdb.corrupt` holds the damaged file, `/tmp/t/state.mdb-lock` was deleted before the new store was created, and the new store accepts commits
+- **WHEN** `/tmp/t/state.mdb` holds a store of about 74 pages and one **reachable** data page is overwritten with random bytes that LMDB does not report as an error, and the daemon starts with `path = "/tmp/t/state.mdb"`
+- **THEN** the daemon does not end with `SIGSEGV` or `SIGBUS`; it logs a warning containing `/tmp/t/state.mdb`, `/tmp/t/state.mdb.corrupt` holds the damaged file, `/tmp/t/state.mdb-lock` was deleted before the new store was created, and the new store accepts commits (unreachable freed pages are not covered)
 
 #### Scenario: Data page overwritten with zero bytes
 
-- **WHEN** one data page of `/tmp/t/state.mdb` is overwritten with zero bytes and the daemon starts
-- **THEN** the daemon does not end with a signal, the damaged file is at `/tmp/t/state.mdb.corrupt`, and the new store accepts commits
+- **WHEN** one **reachable** data page of `/tmp/t/state.mdb` is overwritten with zero bytes and the daemon starts
+- **THEN** the daemon does not end with a signal, the damaged file is at `/tmp/t/state.mdb.corrupt`, and the new store accepts commits (unreachable freed pages are not covered)
 
 #### Scenario: One byte of a page header changed
 
-- **WHEN** one byte in the header of a data page of `/tmp/t/state.mdb` is changed and the daemon starts
-- **THEN** the daemon does not end with a signal, the damaged file is at `/tmp/t/state.mdb.corrupt`, and the new store accepts commits
+- **WHEN** one byte in the header of a **reachable** data page of `/tmp/t/state.mdb` is changed and the daemon starts
+- **THEN** the daemon does not end with a signal, the damaged file is at `/tmp/t/state.mdb.corrupt`, and the new store accepts commits (unreachable freed pages are not covered)
 
 #### Scenario: Intact store is kept
 

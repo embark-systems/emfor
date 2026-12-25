@@ -139,6 +139,10 @@ fn take_writer_lock(path: &Path) -> Result<Flock<File>, StoreError> {
 /// Exit status of the verification child when LMDB reported damage.
 const DAMAGED_EXIT: i32 = 3;
 
+/// Exit status of the verification child when it could not copy or open the
+/// temporary verification copy (e.g. no space or permission error).
+const SKIPPED_EXIT: i32 = 4;
+
 /// How much CPU time the verification child may use before the store is taken
 /// for damaged (a damaged page can also make LMDB loop), plus one second per
 /// 20 MiB of the file. CPU time, not time on the clock: a disk that stalls
@@ -149,6 +153,17 @@ pub const VERIFY_LIMIT: Duration = Duration::from_secs(10);
 /// The child may take this many times its CPU limit on the clock. After that
 /// the check is given up and the daemon starts without its verdict.
 const VERIFY_WAIT_FACTOR: u32 = 3;
+
+/// CPU time limit for verifying a store file of `file_len` bytes: `base` plus
+/// one second per 20 MiB.
+fn verify_cpu_limit(base: Duration, file_len: u64) -> Duration {
+    base + Duration::from_secs(file_len / (20 << 20))
+}
+
+/// Wall-clock wait limit for a verification child with CPU limit `cpu_limit`.
+fn verify_wait_limit(cpu_limit: Duration) -> Duration {
+    cpu_limit * VERIFY_WAIT_FACTOR
+}
 
 /// What [`verify_existing`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,6 +228,15 @@ const EXERCISE_ROUNDS: usize = 3;
 /// How many small commits follow them.
 const EXERCISE_SMALL_COMMITS: usize = 40;
 
+/// Outcome of [`exercise_on_copy`].
+#[derive(Debug, PartialEq, Eq)]
+enum ExerciseOutcome {
+    /// The copy was opened and exercised.
+    Done,
+    /// The copy could not be made or opened; the reason is not damage.
+    Skipped(String),
+}
+
 /// Make what the daemon's commits make LMDB do, on a copy of the store so
 /// that the file itself is never written: per key prefix, a commit that
 /// deletes every key under the prefix and puts them back (as the daemon does
@@ -224,9 +248,9 @@ const EXERCISE_SMALL_COMMITS: usize = 40;
 /// tree in one go, both missed damage that the daemon's own deletes hit (found
 /// by the release test in `tools/store-damage-test.py`).
 ///
-/// Returns `Ok` when the copy cannot be made (no room, no permission): the
-/// check is then skipped, not failed.
-fn exercise_on_copy(cfg: &StoreConfig, opened: Opened) -> heed::Result<()> {
+/// Returns `Ok(ExerciseOutcome::Skipped(_))` when the copy cannot be made (no
+/// room, no permission) or opened: the check is then skipped, not failed.
+fn exercise_on_copy(cfg: &StoreConfig, opened: Opened) -> heed::Result<ExerciseOutcome> {
     // Close the original before the copy is opened.
     drop(opened);
     let copy = suffixed(&cfg.path, ".verify");
@@ -235,20 +259,28 @@ fn exercise_on_copy(cfg: &StoreConfig, opened: Opened) -> heed::Result<()> {
         let _ = std::fs::remove_file(lock_file_path(copy));
     };
     cleanup(&copy);
-    if std::fs::copy(&cfg.path, &copy).is_err() {
+    if let Err(e) = std::fs::copy(&cfg.path, &copy) {
         cleanup(&copy);
-        return Ok(());
+        return Ok(ExerciseOutcome::Skipped(format!(
+            "cannot copy store to {}: {e}",
+            copy.display()
+        )));
     }
     let copy_cfg = StoreConfig {
         path: copy.clone(),
         sync: false,
         ..cfg.clone()
     };
-    let result = (|| -> heed::Result<()> {
-        let Ok(Opened { env, db, .. }) = open_env(&copy_cfg) else {
-            // `open_env` of the original passed; the copy fails only when it
-            // was taken while another daemon wrote. Not a verdict.
-            return Ok(());
+    let result = (|| -> heed::Result<ExerciseOutcome> {
+        let Opened { env, db, .. } = match open_env(&copy_cfg) {
+            Ok(opened) => opened,
+            Err(e) => {
+                // `open_env` of the original passed; the copy fails only when
+                // it was taken while another daemon wrote or cannot be opened.
+                return Ok(ExerciseOutcome::Skipped(format!(
+                    "cannot open verification copy: {e}"
+                )));
+            }
         };
         let raw = db.remap_types::<Bytes, Bytes>();
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = {
@@ -306,7 +338,7 @@ fn exercise_on_copy(cfg: &StoreConfig, opened: Opened) -> heed::Result<()> {
             raw.put(&mut txn, b"meta/heartbeat", i.to_string().as_bytes())?;
             txn.commit()?;
         }
-        Ok(())
+        Ok(ExerciseOutcome::Done)
     })();
     cleanup(&copy);
     result
@@ -330,7 +362,11 @@ pub fn verify_existing(cfg: &StoreConfig, limit: Duration) -> Verdict {
     // with `Locked`. The lock is let go on return, before `Store::open`.
     let _lock = match take_writer_lock(&cfg.path) {
         Ok(lock) => lock,
-        Err(_) => return Verdict::Intact,
+        Err(e) => {
+            let verdict = Verdict::Skipped(format!("writer lock unavailable: {e}"));
+            record_pre_start(&cfg.path, FileId::of(&cfg.path), verdict.clone());
+            return verdict;
+        }
     };
     // Before the check: a file moved over the path while it runs is another
     // one. Nothing here writes the file, so its time stays the same.
@@ -351,8 +387,8 @@ fn verify_locked(cfg: &StoreConfig, limit: Duration) -> Verdict {
     }
     // A big store must not look like a loop: the limit grows with the file
     // (the child copies it, then rewrites it several times).
-    let limit = limit
-        + Duration::from_secs(std::fs::metadata(&cfg.path).map_or(0, |m| m.len()) / (20 << 20));
+    let file_len = std::fs::metadata(&cfg.path).map_or(0, |m| m.len());
+    let limit = verify_cpu_limit(limit, file_len);
     wait_for_children();
     // SAFETY: the caller has no other thread (see `verify_existing`), so the
     // child may allocate and take locks freely.
@@ -365,6 +401,7 @@ fn verify_locked(cfg: &StoreConfig, limit: Duration) -> Verdict {
                 Err(e) if is_damage(&e) => DAMAGED_EXIT,
                 Ok(opened) => match exercise_on_copy(cfg, opened) {
                     Err(e) if is_exercise_damage(&e) => DAMAGED_EXIT,
+                    Ok(ExerciseOutcome::Skipped(_)) => SKIPPED_EXIT,
                     _ => 0,
                 },
                 // Includes errors that are not damage, such as a permission
@@ -378,7 +415,7 @@ fn verify_locked(cfg: &StoreConfig, limit: Duration) -> Verdict {
         Ok(ForkResult::Parent { child }) => child,
         Err(e) => return Verdict::Skipped(format!("cannot start it: {e}")),
     };
-    let wait = limit * VERIFY_WAIT_FACTOR;
+    let wait = verify_wait_limit(limit);
     let start = Instant::now();
     let verdict = loop {
         match waitpid(pid, Some(WaitPidFlag::WNOHANG)) {
@@ -412,6 +449,9 @@ fn judge(status: WaitStatus, limit: Duration) -> Option<Verdict> {
         WaitStatus::Exited(_, DAMAGED_EXIT) => {
             Some(Verdict::Damaged("LMDB reported damage".into()))
         }
+        WaitStatus::Exited(_, SKIPPED_EXIT) => Some(Verdict::Skipped(
+            "cannot copy or open the verification copy".into(),
+        )),
         WaitStatus::Exited(..) => Some(Verdict::Intact),
         WaitStatus::Signaled(_, SIGXCPU, _) => Some(Verdict::Damaged(format!(
             "the check did not finish in {limit:?} of CPU time"
@@ -1154,6 +1194,28 @@ pub(crate) mod tests {
             judge(WaitStatus::Exited(pid, DAMAGED_EXIT), limit),
             Some(Verdict::Damaged(_))
         ));
+        assert!(matches!(
+            judge(WaitStatus::Exited(pid, SKIPPED_EXIT), limit),
+            Some(Verdict::Skipped(_))
+        ));
+    }
+
+    #[test]
+    fn verify_cpu_and_wait_limits_scale_with_file_size() {
+        let base = Duration::from_secs(10);
+        let mib20 = 20u64 << 20;
+        assert_eq!(verify_cpu_limit(base, 0), base);
+        assert_eq!(verify_cpu_limit(base, mib20 - 1), base);
+        assert_eq!(verify_cpu_limit(base, mib20), base + Duration::from_secs(1));
+        assert_eq!(
+            verify_cpu_limit(base, mib20 * 5),
+            base + Duration::from_secs(5)
+        );
+        assert_eq!(verify_wait_limit(base), base * VERIFY_WAIT_FACTOR);
+        assert_eq!(
+            verify_wait_limit(verify_cpu_limit(base, mib20 * 2)),
+            Duration::from_secs(12 * VERIFY_WAIT_FACTOR as u64)
+        );
     }
 
     /// The limit works without the parent, and only for time spent
@@ -1202,8 +1264,15 @@ pub(crate) mod tests {
         assert!(damaged, "no zeroed page was found damaged");
         let running = take_writer_lock(&c.path).unwrap();
         // With the lock held elsewhere the check returns before it forks (the
-        // test harness has threads), and does not judge the file.
-        assert_eq!(verify_existing(&c, VERIFY_LIMIT), Verdict::Intact);
+        // test harness has threads), records Skipped, and does not judge the file.
+        assert!(matches!(
+            verify_existing(&c, VERIFY_LIMIT),
+            Verdict::Skipped(why) if why.contains("writer lock unavailable")
+        ));
+        assert!(matches!(
+            take_pre_start(&c.path),
+            Some((Verdict::Skipped(why), _)) if why.contains("writer lock unavailable")
+        ));
         assert!(c.path.exists());
         drop(running);
     }
@@ -1215,7 +1284,7 @@ pub(crate) mod tests {
         // A start that ended after it made the file and before it wrote a key.
         drop(Store::open(&c).unwrap());
         let opened = open_env(&c).unwrap();
-        exercise_on_copy(&c, opened).unwrap();
+        assert_eq!(exercise_on_copy(&c, opened).unwrap(), ExerciseOutcome::Done);
         assert!(!suffixed(&c.path, ".verify").exists());
     }
 

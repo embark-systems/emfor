@@ -322,9 +322,9 @@ places:
 - `emfor status`: `peers: clock of <member> is <n.n> s behind this host
   (messages more than 5 s apart are dropped)`, or `ahead of this host`, after
   the lines for silent checkers. When every member of a group of at least
-  three is reported, one line `peers: clock of this host differs from every
-  member by up to <n.n> s; check this host's clock (...)` replaces them: the
-  clock of this host is the likely one. With only one other member nobody can
+  three is reported and all offsets are in the same direction, one line
+  `peers: clock of this host differs from every member by up to <n.n> s; check this host's clock (...)`
+  replaces them: the clock of this host is the likely one. With only one other member nobody can
   tell whose clock is wrong, so the line names that member;
 - `emfor status --json`: `peers.clock_offsets`, one `{"member", "offset_ms"}`
   for each member, negative when its clock is behind; the key is absent when

@@ -127,12 +127,48 @@ pub fn main() -> ExitCode {
     code
 }
 
+/// Ignore `SIGHUP` while active, restoring the previous disposition on drop.
+/// Used around `verify_store_before_start` so a reload signal arriving before
+/// the Tokio signal handlers are installed does not end the daemon with its
+/// default action.
+struct IgnoreHup(Option<libc::sigaction>);
+
+impl IgnoreHup {
+    fn install() -> Self {
+        // SAFETY: `sigaction` fills `old` and reads `ignore`; both are valid
+        // for `SIGHUP`.
+        unsafe {
+            let mut old = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+            let mut ignore: libc::sigaction = std::mem::zeroed();
+            ignore.sa_sigaction = libc::SIG_IGN;
+            libc::sigemptyset(&mut ignore.sa_mask);
+            if libc::sigaction(libc::SIGHUP, &ignore, old.as_mut_ptr()) == 0 {
+                Self(Some(old.assume_init()))
+            } else {
+                Self(None)
+            }
+        }
+    }
+}
+
+impl Drop for IgnoreHup {
+    fn drop(&mut self) {
+        if let Some(old) = self.0.take() {
+            // SAFETY: `old` is the exact `sigaction` saved by `install`.
+            unsafe {
+                libc::sigaction(libc::SIGHUP, &old, std::ptr::null_mut());
+            }
+        }
+    }
+}
+
 /// Check an existing store in a child process before any thread exists, so a
 /// damaged page that LMDB does not report ends only the child. A store that
 /// fails is moved aside by `Store::open`, under the writer lock. Anything
 /// that stops the check (no readable `[store]`, no file) leaves the start as
 /// it was: those are reported where they always were.
 fn verify_store_before_start(config_path: &Path) {
+    let _guard = IgnoreHup::install();
     let Ok(store) = crate::config::load_store(config_path) else {
         return;
     };

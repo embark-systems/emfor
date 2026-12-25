@@ -60,6 +60,7 @@
 | Key | 種類 | 預設值 | 說明 |
 | --- | --- | --- | --- |
 | `listen` | 位址陣列 | `["127.0.0.1:5301"]` | 要改得重新啟動。 |
+| `allow` | CIDR 字串陣列 | 未設定（允許所有來源） | 要改得重新啟動。 |
 
 ## [peers]
 
@@ -120,7 +121,7 @@ backend table：
 
 ## reload
 
-改 `[store]`、改 `[dns]`、`[metrics]` 和 `[peers]` 的 `listen` key，或新增、移除這幾個 table，都要重新啟動；其他所有變更都會在 reload 時套用。每種變更對 backend 狀態有什麼影響，請看[第 5 章](05-configuring.md#套用變更reload)。
+改 `[store]`、改 `[dns]`、`[metrics]` 和 `[peers]` 的 `listen` key、改 `[metrics]` 的 `allow`，或新增、移除這幾個 table，都要重新啟動；其他所有變更都會在 reload 時套用。每種變更對 backend 狀態有什麼影響，請看[第 5 章](05-configuring.md#套用變更reload)。
 
 ## 完整範例
 

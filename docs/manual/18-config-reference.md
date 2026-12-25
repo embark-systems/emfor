@@ -62,6 +62,7 @@ The metrics server runs only when this table exists.
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `listen` | array of addresses | `["127.0.0.1:5301"]` | Restart to change. |
+| `allow` | array of CIDR strings | unset (every source allowed) | Restart to change. |
 
 ## [peers]
 
@@ -122,9 +123,9 @@ A backend table:
 
 ## Reloading
 
-`[store]`, the `listen` keys of `[dns]`, `[metrics]` and `[peers]`, and adding
-or removing those tables need a restart; everything else is applied by a
-reload. What each change does to the backends' states is in
+`[store]`, the `listen` keys of `[dns]`, `[metrics]` and `[peers]`, `[metrics]
+allow`, and adding or removing those tables need a restart; everything else is
+applied by a reload. What each change does to the backends' states is in
 [chapter 5](05-configuring.md#applying-a-change-reload).
 
 ## A complete example

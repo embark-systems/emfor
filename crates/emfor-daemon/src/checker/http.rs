@@ -355,6 +355,9 @@ fn skip_cert_verification(https: bool, tls_verify: bool) -> bool {
 /// certificate verification on, the usual cause is a host without system CA
 /// certificates, which the error text of the client does not say.
 fn build_failure(error: &str, verified_https: bool, ca_file: bool) -> String {
+    if error.starts_with("ca_file: ") {
+        return error.to_string();
+    }
     let hint = match (verified_https, ca_file) {
         (true, false) => {
             "; https checks need the system CA certificates, or a ca_file, unless tls_verify = false"
@@ -590,6 +593,18 @@ mod tests {
         assert_eq!(
             super::build_failure("builder error", false, false),
             "cannot build http client: builder error"
+        );
+    }
+
+    #[test]
+    fn build_failure_preserves_ca_file_prefix() {
+        assert_eq!(
+            super::build_failure("ca_file: file not found", true, true),
+            "ca_file: file not found"
+        );
+        assert_eq!(
+            super::build_failure("ca_file: invalid certificate", true, false),
+            "ca_file: invalid certificate"
         );
     }
 
